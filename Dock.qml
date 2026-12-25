@@ -611,7 +611,7 @@ Item {
   property var iconOpticalScales: ({})
   property bool opticalProbeQueued: false
 
-  function filePathFromUrl(urlStr) {
+  function iconTokenFromUrl(urlStr) {
     var raw = String(urlStr || "").split("?")[0].trim()
     if (!raw) return ""
     if (raw.indexOf("file://") === 0) {
@@ -621,15 +621,22 @@ Item {
         return raw.slice(7)
       }
     }
+    if (raw.indexOf("image://icon/") === 0) {
+      var name = raw.slice(13)
+      try {
+        name = decodeURIComponent(name)
+      } catch (e2) {}
+      return name ? ("icon:" + name) : ""
+    }
     return raw.charAt(0) === "/" ? raw : ""
   }
 
   function opticalScaleFor(urlStr) {
     var map = root.iconOpticalScales
     if (!root.opticalNormalize) return 1.0
-    var path = root.filePathFromUrl(urlStr)
-    if (!path) return 1.0
-    var s = map[path]
+    var token = root.iconTokenFromUrl(urlStr)
+    if (!token) return 1.0
+    var s = map[token]
     return (typeof s === "number" && isFinite(s) && s >= 0.75 && s <= 1.2) ? s : 1.0
   }
 
@@ -653,7 +660,7 @@ Item {
     var seen = ({})
     var missing = []
     function consider(urlStr) {
-      var p = root.filePathFromUrl(urlStr)
+      var p = root.iconTokenFromUrl(urlStr)
       if (!p || seen[p] || root.iconOpticalScales[p] !== undefined) return
       seen[p] = true
       missing.push(p)

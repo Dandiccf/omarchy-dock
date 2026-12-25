@@ -130,6 +130,38 @@ def compute_scale(path):
     return round(sc, 3)
 
 
+def resolve_icon_token(token):
+    if not token:
+        return None
+    if not token.startswith("icon:"):
+        return token if os.path.isfile(token) else None
+    name = token[5:].strip()
+    if not name:
+        return None
+    if os.path.isabs(name) and os.path.isfile(name):
+        return name
+    home = os.path.expanduser("~")
+    xdg_data = os.environ.get("XDG_DATA_HOME") or os.path.join(home, ".local/share")
+    bases = [
+        os.path.join(xdg_data, "icons/hicolor"),
+        "/usr/local/share/icons/hicolor",
+        "/usr/share/icons/hicolor",
+    ]
+    sizes = ["512x512", "256x256", "128x128", "scalable", "96x96", "64x64", "48x48"]
+    for base in bases:
+        for sz in sizes:
+            for ext in (".png", ".svg"):
+                cand = os.path.join(base, sz, "apps", name + ext)
+                if os.path.isfile(cand):
+                    return cand
+    for pixdir in (os.path.join(xdg_data, "pixmaps"), "/usr/share/pixmaps"):
+        for ext in (".png", ".svg"):
+            cand = os.path.join(pixdir, name + ext)
+            if os.path.isfile(cand):
+                return cand
+    return None
+
+
 def main():
     if len(sys.argv) < 2:
         print("{}")
@@ -149,8 +181,9 @@ def main():
 
     dirty = False
     result = {}
-    for path in targets:
-        if not path or not os.path.isfile(path):
+    for token in targets:
+        path = resolve_icon_token(token)
+        if not path:
             continue
         try:
             st = os.stat(path)
@@ -159,22 +192,23 @@ def main():
         except OSError:
             continue
 
-        entry = cache.get(path)
+        entry = cache.get(token)
         if (
             isinstance(entry, dict)
+            and entry.get("path") == path
             and entry.get("mtime") == mtime
             and entry.get("size") == size
             and isinstance(entry.get("scale"), (int, float))
         ):
-            result[path] = float(entry["scale"])
+            result[token] = float(entry["scale"])
             continue
 
         try:
             sc = compute_scale(path)
         except Exception:
             sc = 1.0
-        cache[path] = {"mtime": mtime, "size": size, "scale": sc}
-        result[path] = sc
+        cache[token] = {"path": path, "mtime": mtime, "size": size, "scale": sc}
+        result[token] = sc
         dirty = True
 
     if dirty:
