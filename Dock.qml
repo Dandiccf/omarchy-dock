@@ -442,13 +442,13 @@ Item {
     var summary = mailGroup[0] || null
     if (summary) {
       if (summary.enabled !== true) return 0
-      var sm = String(summary.text || "").match(/[0-9]+/)
+      var sm = String(summary.text || "").replace(/[.,\s](?=[0-9]{3}\b)/g, "").match(/[0-9]+/)
       if (sm) return Math.max(1, Number(sm[0]))
-      var tm = String(root.lumiTrayItem.tooltipDescription || root.lumiTrayItem.tooltipTitle || "").match(/[0-9]+/)
+      var tm = String(root.lumiTrayItem.tooltipDescription || root.lumiTrayItem.tooltipTitle || "").replace(/[.,\s](?=[0-9]{3}\b)/g, "").match(/[0-9]+/)
       if (tm && Number(tm[0]) > 0) return Number(tm[0])
       return Math.max(1, mailGroup.length - 1)
     }
-    var tip = String(root.lumiTrayItem.tooltipDescription || root.lumiTrayItem.tooltipTitle || "")
+    var tip = String(root.lumiTrayItem.tooltipDescription || root.lumiTrayItem.tooltipTitle || "").replace(/[.,\s](?=[0-9]{3}\b)/g, "")
     var m = tip.match(/[0-9]+/)
     return (m && Number(m[0]) > 0) ? Number(m[0]) : 0
   }

@@ -1340,26 +1340,31 @@ PanelWindow {
       Rectangle {
         visible: appSlot.badgeCount > 0 && !(appSlot.lifted && window.dragUnpinReady)
         readonly property string badgeText: appSlot.badgeCount > 99 ? "99+" : String(appSlot.badgeCount)
-        readonly property int h: Math.max(13, Math.min(20, Math.round(window.iconSize * 0.44)))
+        readonly property int h: Math.max(16, Math.min(24, Math.round(window.iconSize * 0.53)))
+        readonly property int padX: Math.max(5, Math.round(h * 0.34))
         anchors.top: parent.top
-        anchors.topMargin: -Math.round(h * 0.12)
+        anchors.topMargin: -Math.round(h * 0.16)
         anchors.right: parent.right
-        anchors.rightMargin: -Math.round(h * 0.12)
+        anchors.rightMargin: -Math.round(h * 0.16)
         height: h
-        width: Math.max(h, badgeLabel.implicitWidth + Math.round(h * 0.52))
+        width: badgeText.length <= 1 ? h : Math.max(h, Math.ceil(badgeLabel.implicitWidth) + padX * 2)
         radius: h / 2
         color: Commons.Color.urgent
-        border.width: 1.5
+        border.width: 1
         border.color: Commons.Color.background
 
         Text {
           id: badgeLabel
           anchors.centerIn: parent
+          horizontalAlignment: Text.AlignHCenter
+          verticalAlignment: Text.AlignVCenter
           textFormat: Text.PlainText
           text: parent.badgeText
           color: "#ffffff"
           font.family: Style.font.family
-          font.pixelSize: Math.max(8, Math.round(parent.h * 0.64))
+          font.pixelSize: parent.badgeText.length >= 3
+            ? Math.max(8, Math.round(parent.h * 0.52))
+            : Math.max(9, Math.round(parent.h * 0.58))
           font.weight: Font.Bold
         }
       }
