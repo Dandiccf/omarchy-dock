@@ -1237,8 +1237,7 @@ Item {
     Util.execDetached("omarchy-dock pinned " + pins.map(function(id) { return Util.shellQuote(id) }).join(" "))
   }
 
-  function moveItem(fromIndex, toIndex) {
-    if (fromIndex === toIndex) return
+  function moveItem(fromIndex, toIndex, pinIntoHub) {
     var keys = root.shownKeys()
     var key = keys[fromIndex]
     if (!key) return
@@ -1246,11 +1245,14 @@ Item {
     var wasPinned = !!(item && item.pinned)
     var pCount = root.pinnedCount
     if (wasPinned) {
+      if (fromIndex === toIndex) return
       var clamped = Math.max(0, Math.min(Math.max(0, pCount - 1), toIndex))
       root.placeAt(key, clamped)
-    } else if (toIndex < pCount) {
-      root.placeAt(key, toIndex)
+    } else if (pinIntoHub || toIndex < pCount) {
+      var pinTarget = Math.max(0, Math.min(pCount, toIndex))
+      root.placeAt(key, pinTarget)
     } else {
+      if (fromIndex === toIndex) return
       root.order = DockModel.orderWithKeyAt(keys, key, toIndex)
     }
   }

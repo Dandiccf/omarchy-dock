@@ -220,6 +220,7 @@ PanelWindow {
   property real dragOffset: 0
   property real dragCrossOffset: 0
   property bool draggedItemPinned: false
+  property bool dragPinTarget: false
   property Item draggedSlotItem: null
   readonly property bool dragging: dragIndex >= 0
   readonly property bool dragUnpinReady: dragging && draggedItemPinned && !!dock && dock.dragOffUnpin && dragCrossOffset > window.slotDepth * 1.1
@@ -477,6 +478,7 @@ PanelWindow {
     window.dragOffset = 0
     window.dragCrossOffset = 0
     window.draggedItemPinned = false
+    window.dragPinTarget = false
     window.draggedSlotItem = null
   }
 
@@ -748,7 +750,7 @@ PanelWindow {
       DockDivider {
         id: sectionDivider
         visible: window.separatorIndex > 0
-        axisPos: window.slotSpan + window.separatorIndex * window.slotSpan + slots.trailingInsertShift
+        axisPos: window.slotSpan + window.separatorIndex * window.slotSpan + slots.trailingInsertShift + (window.dragPinTarget ? window.slotSpan : 0)
         extent: window.separatorExtent
       }
 
@@ -1215,6 +1217,7 @@ PanelWindow {
         window.closeAllPopups()
         window.clearHoverCard()
         window.draggedItemPinned = !!(appSlot.modelData && appSlot.modelData.pinned)
+        window.dragPinTarget = false
         window.draggedSlotItem = iconContainer
         window.dropIndex = appSlot.index
         window.dragIndex = appSlot.index
@@ -1223,12 +1226,29 @@ PanelWindow {
       window.dragOffset = delta
       window.dragCrossOffset = (window.draggedItemPinned && window.dock && window.dock.dragOffUnpin && crossDelta > Style.space(16))
         ? crossDelta : 0
-      var rawDrop = DockModel.dropIndex(appSlot.index, delta, window.slotSpan, appRepeater.count)
-      if (window.draggedItemPinned && window.dock) {
-        var maxPinIdx = Math.max(0, window.dock.pinnedCount - 1)
-        rawDrop = Math.max(0, Math.min(maxPinIdx, rawDrop))
+      var pCount = window.dock ? window.dock.pinnedCount : 0
+      if (window.draggedItemPinned) {
+        window.dragPinTarget = false
+        var pinnedDrop = DockModel.dropIndex(appSlot.index, delta, window.slotSpan, appRepeater.count)
+        window.dropIndex = Math.max(0, Math.min(Math.max(0, pCount - 1), pinnedDrop))
+      } else {
+        var canPin = !!window.dock && !!window.dock.entryFor(appSlot.modelData) && pCount > 0
+        var dragCenter = window.slotAxisPos(appSlot.index) + window.slotSpan / 2 + delta
+        var dividerCenter = window.slotSpan + pCount * window.slotSpan + window.separatorExtent / 2
+        if (canPin) {
+          if (!window.dragPinTarget && dragCenter < dividerCenter - 2) window.dragPinTarget = true
+          else if (window.dragPinTarget && dragCenter > dividerCenter + 2) window.dragPinTarget = false
+        } else {
+          window.dragPinTarget = false
+        }
+        if (window.dragPinTarget) {
+          var pinSlot = Math.floor(dragCenter / window.slotSpan - 0.5)
+          window.dropIndex = Math.max(0, Math.min(pCount, pinSlot))
+        } else {
+          var unpinnedDrop = DockModel.dropIndex(appSlot.index, delta, window.slotSpan, appRepeater.count)
+          window.dropIndex = Math.max(pCount, Math.min(appRepeater.count - 1, unpinnedDrop))
+        }
       }
-      window.dropIndex = rawDrop
     }
 
     mouse.onReleased: function(event) {
@@ -1237,11 +1257,12 @@ PanelWindow {
       var from = window.dragIndex
       var to = window.dropIndex
       var unpin = window.dragUnpinReady
+      var pinIntoHub = window.dragPinTarget
       var itemKey = appSlot.key
       appSlot.dragged = true
       window.endDrag()
       if (unpin) window.dock.setPinned(itemKey, false)
-      else window.dock.moveItem(from, to)
+      else window.dock.moveItem(from, to, pinIntoHub)
     }
 
     mouse.onCanceled: if (appSlot.lifted) window.endDrag()
