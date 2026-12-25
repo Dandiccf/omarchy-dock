@@ -70,14 +70,23 @@ PanelWindow {
 
   property bool revealed: false
   readonly property bool menuOpen: menuItem !== null || settingsMenu
-  readonly property bool hoverCardOpen: window.contentShown && !window.menuOpen && !window.dragging && !window.movingDock && hoveredSlot !== null && hoveredKey !== ""
-  readonly property bool tucked: autohide && !(revealed || menuOpen || hoverCardOpen || dragging || movingDock || holdOpen || insertIndex >= 0)
+  // Keep hoverCardActive independent of contentShown/tucked so there is never
+  // a binding loop between hoverCardOpen -> contentShown -> tucked.
+  readonly property bool hoverCardActive: !window.menuOpen && !window.dragging && !window.movingDock && hoveredSlot !== null && hoveredKey !== ""
+  readonly property bool tucked: autohide && !(revealed || menuOpen || hoverCardActive || dragging || movingDock || holdOpen || insertIndex >= 0)
   readonly property bool contentShown: shown && !tucked
+  readonly property bool hoverCardOpen: contentShown && hoverCardActive
 
   readonly property int gap: Style.spacing.xs
   readonly property int iconSize: Math.round((dock ? dock.configuredIconSize : 36) * Style.fontScale)
-  readonly property int iconInset: Math.max(Style.spacing.md, Math.round(iconSize * 0.28))
+  readonly property int iconInset: Math.max(Style.spacing.md, Math.round(iconSize * 0.30))
   readonly property int slotSize: iconSize + iconInset * 2
+  readonly property int shelfInset: Style.spacing.xxs
+  // Nudge icons slightly inward away from the screen edge so the GNOME-style
+  // running indicator dots sit cleanly inside the shelf with balanced padding.
+  readonly property int iconEdgeNudge: Math.max(3, Math.round(4 * Style.fontScale))
+  readonly property int iconX: leftInset + iconInset + (position === "left" ? iconEdgeNudge : position === "right" ? -iconEdgeNudge : 0)
+  readonly property int iconY: topInset + iconInset + (position === "top" ? iconEdgeNudge : position === "bottom" ? -iconEdgeNudge : 0)
   readonly property int leftInset: position === "left" ? gap : 0
   readonly property int topInset: position === "top" ? gap : 0
   readonly property int separatorIndex: dock ? dock.separatorIndex : -1
@@ -304,7 +313,12 @@ PanelWindow {
   property string openSubmenu: ""
   readonly property bool submenuBefore: submenu.x < menu.x
 
-  onWorkspaceIdChanged: if (dock) dock.readMode(workspaceId)
+  onWorkspaceIdChanged: {
+    window.revealed = false
+    window.clearHoverCard()
+    window.closeMenu()
+    if (dock) dock.readMode(workspaceId)
+  }
   onShownChanged: {
     if (shown) return
     closeMenu()
@@ -457,9 +471,9 @@ PanelWindow {
     onCleared: window.closeMenu()
   }
 
-  // Glassy shelf behind the dock icons + separator
+  // Glassy shelf behind the dock icons + indicator dots + separator
   Rectangle {
-    readonly property int inset: Math.max(Style.spacing.xxs, window.iconInset - Style.spacing.sm)
+    readonly property int inset: window.shelfInset
     readonly property int past: Style.spacing.xs
 
     id: shelf
@@ -484,10 +498,10 @@ PanelWindow {
     color: Util.alpha(Commons.Color.background, 0.42)
     border.width: Style.normalBorderWidth
     border.color: Util.alpha(Commons.Color.popups.border, 0.35)
-    radius: Math.round(window.slotSize * 0.22)
-    x: window.vertical ? body.x + window.leftInset : body.x - past
+    radius: Math.round((window.slotSize - inset * 2) * 0.26)
+    x: window.vertical ? body.x + window.leftInset + inset : body.x - past
     y: window.vertical ? body.y - past : body.y + window.topInset + inset
-    width: window.vertical ? window.slotSize : body.width + past * 2
+    width: window.vertical ? window.slotSize - inset * 2 : body.width + past * 2
     height: window.vertical ? body.height + past * 2 : window.slotSize - inset * 2
   }
 
@@ -717,8 +731,8 @@ PanelWindow {
     }
 
     Item {
-      x: window.leftInset + window.iconInset
-      y: window.topInset + window.iconInset
+      x: window.iconX
+      y: window.iconY
       width: window.iconSize
       height: window.iconSize
       scale: window.slotScale(-2, false)
@@ -758,7 +772,21 @@ PanelWindow {
     readonly property var modelData: window.dock ? window.dock.itemFor(key) : null
     readonly property var winList: modelData && modelData.windows ? modelData.windows : []
     readonly property int winCount: winList.length
-    readonly property int dotCount: Math.min(winCount, 4)
+    readonly property string indStyle: window.dock ? window.dock.indicatorStyle : "dots"
+    readonly property int dotCount: indStyle === "single" ? (winCount > 0 ? 1 : 0) : Math.min(winCount, 4)
+    readonly property bool appFocused: {
+      for (var i = 0; i < winList.length; i++) {
+        if (winList[i] && winList[i].toplevel && winList[i].toplevel.activated) return true
+      }
+      return false
+    }
+    readonly property bool allMinimized: {
+      if (winList.length === 0) return false
+      for (var i = 0; i < winList.length; i++) {
+        if (winList[i] && !winList[i].minimized) return false
+      }
+      return true
+    }
     readonly property bool launching: !!window.dock && window.dock.isLaunching(key)
     readonly property bool lifted: window.dragIndex === index
     property point pressPoint
@@ -857,9 +885,27 @@ PanelWindow {
       window.dock.cycleWindow(appSlot.modelData, delta > 0 ? -1 : 1)
     }
 
+    // Subtle GNOME Dash-to-Dock highlight behind the currently focused app icon
+    Rectangle {
+      readonly property int pad: Math.round(4 * Style.fontScale)
+      x: window.iconX - pad
+      y: window.iconY - pad
+      width: window.iconSize + pad * 2
+      height: window.iconSize + pad * 2
+      radius: Math.round(window.iconSize * 0.24)
+      color: Util.alpha(Commons.Color.bar.text, 0.13)
+      opacity: appSlot.appFocused ? 1 : 0
+      transform: Translate {
+        x: window.vertical ? 0 : appSlot.displayedShift
+        y: window.vertical ? appSlot.displayedShift : 0
+      }
+
+      Behavior on opacity { NumberAnimation { duration: Style.duration(150); easing.type: Easing.OutCubic } }
+    }
+
     AppIcon {
-      x: window.leftInset + window.iconInset
-      y: window.topInset + window.iconInset
+      x: window.iconX
+      y: window.iconY
       width: window.iconSize
       height: window.iconSize
       source: window.dock && appSlot.modelData ? window.dock.iconFor(appSlot.modelData) : ""
@@ -874,88 +920,101 @@ PanelWindow {
       Behavior on scale { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
     }
 
-    // Fedora GNOME-style multi-window running indicator dots along the outer edge.
-    // - Active focused window: accent pill
-    // - Running window: solid dot
-    // - Minimized window: hollow ring
-    // - Launching app (0 windows yet): single pulsing accent dot
+    // Fedora GNOME Dash-to-Dock style running indicators centered cleanly inside
+    // the shelf edge:
+    // - "dots": uniform crisp circular dots (1 to 4, matching open windows)
+    // - "dashes": uniform sleek dashes (1 to 4)
+    // - "single": single dot (macOS style)
+    // Focused app uses the theme accent color; unfocused apps use bar text;
+    // minimized windows render dimmed so they stay razor-sharp at fractional HiDPI.
     Item {
       id: indicatorWrap
       visible: appSlot.winCount > 0 || appSlot.launching
-      readonly property int dotThick: Math.max(4, Math.round(4 * Style.fontScale))
-      readonly property int pillLong: Math.max(10, Math.round(11 * Style.fontScale))
-      readonly property int dotGap: Math.max(3, Math.round(3 * Style.fontScale))
-      readonly property int edgeMargin: Math.max(2, Math.round((window.iconInset - dotThick) / 2))
+      readonly property bool dashes: appSlot.indStyle === "dashes"
+      readonly property int dotThick: dashes ? 3 : 4
+      readonly property int dotLong: dashes ? (appSlot.dotCount === 1 ? 10 : appSlot.dotCount === 2 ? 7 : 5) : 4
+      readonly property int dotGap: dashes ? 2 : 3
+      readonly property int edgeOffset: window.shelfInset + 3
 
-      width: window.vertical ? dotThick : indicatorFlow.implicitWidth
-      height: window.vertical ? indicatorFlow.implicitHeight : dotThick
+      width: window.vertical ? dotThick : window.slotSize
+      height: window.vertical ? window.slotSize : dotThick
 
       x: window.position === "left"
-        ? window.leftInset + edgeMargin
+        ? window.leftInset + edgeOffset
         : window.position === "right"
-          ? window.leftInset + window.iconInset + window.iconSize + edgeMargin
-          : window.leftInset + Math.round((window.slotSize - width) / 2)
+          ? window.leftInset + window.slotSize - edgeOffset - dotThick
+          : window.leftInset
       y: window.position === "top"
-        ? window.topInset + edgeMargin
+        ? window.topInset + edgeOffset
         : window.position === "bottom"
-          ? window.topInset + window.iconInset + window.iconSize + edgeMargin
-          : window.topInset + Math.round((window.slotSize - height) / 2)
+          ? window.topInset + window.slotSize - edgeOffset - dotThick
+          : window.topInset
 
       transform: Translate {
         x: window.vertical ? 0 : appSlot.displayedShift
         y: window.vertical ? appSlot.displayedShift : 0
       }
 
-      Flow {
-        id: indicatorFlow
+      // Single pulsing dot while an app with 0 windows is launching
+      Rectangle {
+        visible: appSlot.winCount === 0 && appSlot.launching
         anchors.centerIn: parent
-        flow: window.vertical ? Flow.TopToBottom : Flow.LeftToRight
-        spacing: indicatorWrap.dotGap
-        width: window.vertical ? indicatorWrap.dotThick : implicitWidth
-        height: window.vertical ? implicitHeight : indicatorWrap.dotThick
+        width: indicatorWrap.dotThick
+        height: indicatorWrap.dotThick
+        radius: indicatorWrap.dotThick / 2
+        color: Commons.Color.accent
+        opacity: appSlot.pulse
+      }
 
-        // Launching dot when no windows exist yet
-        Rectangle {
-          visible: appSlot.winCount === 0 && appSlot.launching
-          width: indicatorWrap.dotThick
-          height: indicatorWrap.dotThick
-          radius: indicatorWrap.dotThick / 2
-          color: Commons.Color.accent
-          opacity: appSlot.pulse
-        }
+      // Horizontal indicator row (for bottom / top dock)
+      Row {
+        visible: !window.vertical && appSlot.dotCount > 0
+        anchors.centerIn: parent
+        spacing: indicatorWrap.dotGap
 
         Repeater {
-          model: appSlot.dotCount
+          model: !window.vertical ? appSlot.dotCount : 0
 
           delegate: Rectangle {
             required property int index
             readonly property var win: index < appSlot.winList.length ? appSlot.winList[index] : null
-            // If >4 windows and any overflow window (index >= 3) is active, highlight the 4th dot.
-            readonly property bool overflowActive: {
-              if (index !== 3 || appSlot.winList.length <= 4) return false
-              for (var k = 3; k < appSlot.winList.length; k++) {
-                if (appSlot.winList[k] && appSlot.winList[k].toplevel && appSlot.winList[k].toplevel.activated) return true
-              }
-              return false
-            }
-            readonly property bool isActive: (!!win && !!win.toplevel && win.toplevel.activated) || overflowActive
-            readonly property bool isMinimized: !!win && win.minimized && !isActive
+            readonly property bool isMin: appSlot.indStyle === "single" ? appSlot.allMinimized : (!!win && win.minimized)
 
-            width: window.vertical
-              ? indicatorWrap.dotThick
-              : (isActive ? indicatorWrap.pillLong : indicatorWrap.dotThick)
-            height: window.vertical
-              ? (isActive ? indicatorWrap.pillLong : indicatorWrap.dotThick)
-              : indicatorWrap.dotThick
+            width: indicatorWrap.dotLong
+            height: indicatorWrap.dotThick
             radius: indicatorWrap.dotThick / 2
-            color: isActive ? Commons.Color.accent
-              : isMinimized ? "transparent"
-              : Util.alpha(Commons.Color.bar.text, 0.80)
-            border.width: isMinimized ? 1.5 : 0
-            border.color: isMinimized ? Util.alpha(Commons.Color.bar.text, 0.65) : "transparent"
+            antialiasing: true
+            color: appSlot.appFocused
+              ? (isMin ? Util.alpha(Commons.Color.accent, 0.45) : Commons.Color.accent)
+              : (isMin ? Util.alpha(Commons.Color.bar.text, 0.35) : Util.alpha(Commons.Color.bar.text, 0.78))
 
-            Behavior on width { NumberAnimation { duration: Style.duration(140); easing.type: Easing.OutCubic } }
-            Behavior on height { NumberAnimation { duration: Style.duration(140); easing.type: Easing.OutCubic } }
+            Behavior on color { ColorAnimation { duration: Style.duration(140); easing.type: Easing.OutCubic } }
+          }
+        }
+      }
+
+      // Vertical indicator column (for left / right dock)
+      Column {
+        visible: window.vertical && appSlot.dotCount > 0
+        anchors.centerIn: parent
+        spacing: indicatorWrap.dotGap
+
+        Repeater {
+          model: window.vertical ? appSlot.dotCount : 0
+
+          delegate: Rectangle {
+            required property int index
+            readonly property var win: index < appSlot.winList.length ? appSlot.winList[index] : null
+            readonly property bool isMin: appSlot.indStyle === "single" ? appSlot.allMinimized : (!!win && win.minimized)
+
+            width: indicatorWrap.dotThick
+            height: indicatorWrap.dotLong
+            radius: indicatorWrap.dotThick / 2
+            antialiasing: true
+            color: appSlot.appFocused
+              ? (isMin ? Util.alpha(Commons.Color.accent, 0.45) : Commons.Color.accent)
+              : (isMin ? Util.alpha(Commons.Color.bar.text, 0.35) : Util.alpha(Commons.Color.bar.text, 0.78))
+
             Behavior on color { ColorAnimation { duration: Style.duration(140); easing.type: Easing.OutCubic } }
           }
         }
@@ -1478,6 +1537,17 @@ PanelWindow {
       }
 
       PopupMenuRow {
+        id: indicatorRow
+        visible: window.settingsMenu
+        text: "Running Indicators"
+        submenu: true
+        submenuBefore: window.submenuBefore
+        highlighted: window.openSubmenu === "indicators"
+        onHoveredChanged: if (hovered) window.openSubmenu = "indicators"
+        onTriggered: window.openSubmenu = "indicators"
+      }
+
+      PopupMenuRow {
         id: optionsRow
         visible: window.settingsMenu
         text: "Behavior"
@@ -1615,6 +1685,7 @@ PanelWindow {
       : window.openSubmenu === "background" ? backgroundRow
       : window.openSubmenu === "size" ? sizeRow
       : window.openSubmenu === "zoom" ? zoomRow
+      : window.openSubmenu === "indicators" ? indicatorRow
       : window.openSubmenu === "options" ? optionsRow
       : null
 
@@ -1724,6 +1795,21 @@ PanelWindow {
           checked: !!window.dock && window.dock.magnification === modelData[0]
           onTriggered: {
             window.dock.setPluginSetting("magnification", modelData[0])
+            window.closeMenu()
+          }
+        }
+      }
+
+      Repeater {
+        model: [["dots", "Dots (GNOME)"], ["dashes", "Dashes"], ["single", "Single dot (macOS)"]]
+
+        delegate: PopupMenuRow {
+          required property var modelData
+          visible: window.openSubmenu === "indicators"
+          text: modelData[1]
+          checked: !!window.dock && window.dock.indicatorStyle === modelData[0]
+          onTriggered: {
+            window.dock.setPluginSetting("indicatorStyle", modelData[0])
             window.closeMenu()
           }
         }

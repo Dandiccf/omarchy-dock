@@ -70,6 +70,7 @@ Item {
     visibilityOverride: "floating",
     iconSize: 36,
     magnification: "subtle",
+    indicatorStyle: "dots",
     showWindowPopover: true,
     showSeparator: true,
     scrollToCycle: true,
@@ -111,6 +112,10 @@ Item {
   readonly property string magnification: {
     var m = String(pluginSettings.magnification || "subtle").toLowerCase()
     return (m === "off" || m === "subtle" || m === "macos") ? m : "subtle"
+  }
+  readonly property string indicatorStyle: {
+    var s = String(pluginSettings.indicatorStyle || "dots").toLowerCase()
+    return (s === "dots" || s === "dashes" || s === "single") ? s : "dots"
   }
   readonly property bool showWindowPopover: pluginSettings.showWindowPopover !== false
   readonly property bool showSeparator: pluginSettings.showSeparator !== false
@@ -693,6 +698,14 @@ Item {
   }
 
   Connections {
+    target: Hyprland.workspaces
+    function onValuesChanged() {
+      var workspaces = Hyprland.workspaces.values
+      for (var i = 0; i < workspaces.length; i++) root.readMode(workspaces[i].id)
+    }
+  }
+
+  Connections {
     target: Hyprland
     function onRawEvent(event) {
       var name = event ? String(event.name) : ""
@@ -709,6 +722,31 @@ Item {
 
     function refresh(): void { root.refresh() }
     function apps(): void { appGrid.opened ? appGrid.close() : root.openApps() }
+    function status(): string {
+      var windows = []
+      for (var i = 0; i < docks.instances.length; i++) {
+        var w = docks.instances[i]
+        windows.push({
+          screen: w.screen ? w.screen.name : "",
+          workspaceId: w.workspaceId,
+          mode: root.modes[w.workspaceId] || "",
+          floating: w.floating,
+          occupied: w.occupied,
+          fullscreenMode: w.fullscreenMode,
+          autohide: w.autohide,
+          revealed: w.revealed,
+          tucked: w.tucked,
+          contentShown: w.contentShown
+        })
+      }
+      return JSON.stringify({
+        visibility: root.visibility,
+        baseVisibility: root.baseVisibility,
+        indicatorStyle: root.indicatorStyle,
+        modes: root.modes,
+        windows: windows
+      })
+    }
   }
 
   function dockOn(screen) {
