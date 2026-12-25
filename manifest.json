@@ -1,10 +1,11 @@
 {
   "schemaVersion": 1,
   "id": "dandiccf.dock",
-  "name": "My Dock",
-  "version": "1.0.0",
-  "author": "Omarchy",
-  "description": "App dock shown on floating workspaces",
+  "name": "Enhanced Dock",
+  "version": "1.1.0",
+  "author": "Dandiccf",
+  "description": "macOS & GNOME-inspired app dock for Omarchy: live window previews, GNOME running dots, resizeable dividers, Downloads stack & Trash, intellihide, Lumi/notification badges, and floating-only mode",
+  "repository": "https://github.com/Dandiccf/omarchy-dock",
   "kinds": [
     "service"
   ],

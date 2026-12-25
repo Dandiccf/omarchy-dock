@@ -20,7 +20,10 @@ Item {
 
   readonly property string homeDir: Quickshell.env("HOME")
   property string omarchyPath: Quickshell.env("OMARCHY_PATH") || "/usr/share/omarchy"
-  readonly property string pluginDir: homeDir + "/.config/omarchy/plugins/" + (manifest && manifest.id ? manifest.id : "dandiccf.dock")
+  readonly property string pluginDir: {
+    var local = String(Qt.resolvedUrl(".")).replace(/^file:\/\//, "").replace(/\/+$/, "")
+    return local.length > 0 ? local : (homeDir + "/.config/omarchy/plugins/" + (manifest && manifest.id ? manifest.id : "dandiccf.dock"))
+  }
   readonly property string settingsPath: pluginDir + "/settings.json"
   readonly property string userIconsPath: (Quickshell.env("XDG_DATA_HOME") || (homeDir + "/.local/share")) + "/icons/"
   readonly property string notifDir: (Quickshell.env("XDG_STATE_HOME") || (homeDir + "/.local/state")) + "/omarchy/notifications"
