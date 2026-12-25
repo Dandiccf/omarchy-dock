@@ -24,7 +24,12 @@ Item {
     var local = String(Qt.resolvedUrl(".")).replace(/^file:\/\//, "").replace(/\/+$/, "")
     return local.length > 0 ? local : (homeDir + "/.config/omarchy/plugins/" + (manifest && manifest.id ? manifest.id : "dandiccf.dock"))
   }
-  readonly property string settingsPath: pluginDir + "/settings.json"
+  // Keep runtime state & rendered SVGs under XDG_STATE_HOME (outside pluginDir)
+  // so writing settings or re-rendering theme icons never triggers
+  // PluginRegistry's plugin-folder file watcher reload loop!
+  readonly property string stateDir: (Quickshell.env("XDG_STATE_HOME") || (homeDir + "/.local/state")) + "/omarchy/dandiccf.dock"
+  readonly property string settingsPath: stateDir + "/settings.json"
+  readonly property string renderedIconsDir: stateDir + "/icons"
   readonly property string userIconsPath: (Quickshell.env("XDG_DATA_HOME") || (homeDir + "/.local/share")) + "/icons/"
   readonly property string notifDir: (Quickshell.env("XDG_STATE_HOME") || (homeDir + "/.local/state")) + "/omarchy/notifications"
   readonly property double startEpochSec: Date.now() / 1000
@@ -541,7 +546,7 @@ Item {
 
   Process {
     id: checkRenderedIconsProc
-    command: ["sh", "-c", "[ -f \"$1/.rendered-icons/downloads.svg\" ] && echo yes || echo no", "--", root.pluginDir]
+    command: ["sh", "-c", "[ -f \"$1/downloads.svg\" ] && echo yes || echo no", "--", root.renderedIconsDir]
     stdout: StdioCollector {
       onStreamFinished: {
         root.hasCustomRenderedIcons = text.trim() === "yes"
@@ -558,7 +563,7 @@ Item {
   readonly property string downloadsIconSource: {
     var _rev = root.dockIconsRev
     if (root.hasCustomRenderedIcons) {
-      return Util.fileUrl(root.pluginDir + "/.rendered-icons/downloads.svg") + "?rev=" + _rev
+      return Util.fileUrl(root.renderedIconsDir + "/downloads.svg") + "?rev=" + _rev
     }
     return root.iconByName(["folder-download", "folder-downloads", "folder"])
   }
@@ -568,7 +573,7 @@ Item {
     var full = root.trashCount > 0
     if (root.hasCustomRenderedIcons) {
       var file = full ? "trash-full.svg" : "trash-empty.svg"
-      return Util.fileUrl(root.pluginDir + "/.rendered-icons/" + file) + "?rev=" + _rev
+      return Util.fileUrl(root.renderedIconsDir + "/" + file) + "?rev=" + _rev
     }
     return root.iconByName(full ? ["user-trash-full", "user-trash"] : ["user-trash"])
   }

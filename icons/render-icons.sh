@@ -2,7 +2,8 @@
 set -euo pipefail
 
 PLUGIN_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-OUT_DIR="$PLUGIN_DIR/.rendered-icons"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/dandiccf.dock"
+OUT_DIR="$STATE_DIR/icons"
 THEME_DIR="$HOME/.local/state/omarchy/current/theme"
 
 SET=$(omarchy-icons-current --id 2>/dev/null || echo "papercraft")
@@ -17,8 +18,8 @@ fi
 TPL_DIR="$PLUGIN_DIR/icons/$SET"
 [[ -d $TPL_DIR ]] || TPL_DIR="$PLUGIN_DIR/icons/papercraft"
 
-mkdir -p "$PLUGIN_DIR"
-TMP_OUT=$(mktemp -d "$PLUGIN_DIR/.icons-tmp.XXXXXX")
+mkdir -p "$STATE_DIR"
+TMP_OUT=$(mktemp -d "$STATE_DIR/.icons-tmp.XXXXXX")
 trap 'rm -rf "$TMP_OUT"' EXIT
 
 omarchy-theme-set-templates --icons "$THEME_DIR" "$TMP_OUT" "$TPL_DIR"
