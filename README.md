@@ -36,7 +36,7 @@ Omarchy 4.6 introduced a clean, minimal built-in dock (`omarchy.dock`). **Enhanc
 | Optical cap-height icon normalization (aligns SVGs & full-bleed PNGs) | — | ✅ |
 | Unread mail (**Lumi** `SystemTray`) & notification / urgent badges | — | ✅ |
 | Launch & attention bounce, drag-off-dock to unpin, scroll-to-cycle windows | — | ✅ |
-| Automatic English & German (`Commons.I18n`) UI localization | — | ✅ |
+| Automatic localization via `Commons.I18n` (17 languages) | — | ✅ |
 
 ---
 
@@ -110,6 +110,10 @@ Right-click the **3×3 Apps Grid** button **or either `|` divider line** to conf
 - **Behavior toggles:** Window picker on hover, Live window previews, Dodge windows, Bounce on launch & urgent, Drag off dock to unpin, Notification & mail badges, Optical icon size normalization, Isolate current workspace, Separate running apps, Downloads & Trash, Scroll to cycle windows, Click active to minimize.
 
 All machine-local settings, rendered theme SVGs, and optical-scale caches are stored under `~/.local/state/omarchy/dandiccf.dock/` — leaving your plugin checkout completely clean for `omarchy plugin update` and leaving `~/.config/omarchy/shell.json` untouched with standard Omarchy keys only.
+
+### Built-in Translations (17 Languages)
+
+Enhanced Dock automatically follows Omarchy's active shell language (`Commons.I18n.language`) with full UI translations for **English**, **Deutsch**, **Español**, **Français**, **Português**, **Italiano**, **Nederlands**, **Polski**, **Svenska**, **Dansk**, **Norsk**, **Русский**, **Українська**, **Türkçe**, **日本語**, **한국어**, and **中文 (简体 / 繁體)** — falling back cleanly to English for any other locale.
 
 ---
 
