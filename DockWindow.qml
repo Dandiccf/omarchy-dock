@@ -137,16 +137,28 @@ PanelWindow {
 
   readonly property int gap: Style.spacing.xs
   readonly property real iconSize: (dock ? dock.effectiveIconSize : 36) * Style.fontScale
-  readonly property real iconInset: Math.max(Style.spacing.md, iconSize * 0.30)
-  readonly property real slotSize: iconSize + iconInset * 2
-  readonly property int maxIconSize: Math.ceil(72 * Style.fontScale)
-  readonly property int maxSlotSize: maxIconSize + Math.max(Style.spacing.md, Math.ceil(maxIconSize * 0.30)) * 2
   readonly property int shelfInset: Style.spacing.xxs
-  readonly property real iconEdgeNudge: Math.max(3, 4 * Style.fontScale)
-  readonly property real iconX: leftInset + iconInset + (position === "left" ? iconEdgeNudge : position === "right" ? -iconEdgeNudge : 0)
-  readonly property real iconY: topInset + iconInset + (position === "top" ? iconEdgeNudge : position === "bottom" ? -iconEdgeNudge : 0)
+  readonly property real highlightPad: Math.max(3, Math.round(iconSize * 0.09))
+  readonly property int inwardShelfClear: Math.max(3, Math.round(3 * Style.fontScale))
+  readonly property int edgeDotReserve: Math.max(9, Math.round(9 * Style.fontScale))
+  // Sized so [shelf border -> inwardShelfClear -> highlightPad -> iconSize -> highlightPad -> edgeDotReserve -> shelf border]
+  // always fits strictly inside the shelf across the entire 24px..72px resize range.
+  readonly property real slotSize: iconSize + (shelfInset + highlightPad) * 2 + inwardShelfClear + edgeDotReserve
+  readonly property real iconInset: (slotSize - iconSize) / 2
+  readonly property int maxIconSize: Math.ceil(72 * Style.fontScale)
+  readonly property int maxSlotSize: maxIconSize + (shelfInset + Math.ceil(maxIconSize * 0.09)) * 2 + inwardShelfClear + edgeDotReserve
   readonly property int leftInset: position === "left" ? gap : 0
   readonly property int topInset: position === "top" ? gap : 0
+  readonly property real iconX: leftInset + (
+    position === "left" ? (shelfInset + edgeDotReserve + highlightPad)
+    : position === "right" ? (shelfInset + inwardShelfClear + highlightPad)
+    : iconInset
+  )
+  readonly property real iconY: topInset + (
+    position === "top" ? (shelfInset + edgeDotReserve + highlightPad)
+    : position === "bottom" ? (shelfInset + inwardShelfClear + highlightPad)
+    : iconInset
+  )
 
   readonly property int separatorIndex: dock ? dock.separatorIndex : -1
   readonly property int separatorExtent: separatorIndex > 0 ? Style.space(16) : 0
@@ -1258,12 +1270,12 @@ PanelWindow {
 
     // Subtle GNOME Dash-to-Dock highlight behind the currently focused app icon
     Rectangle {
-      readonly property int pad: Math.round(4 * Style.fontScale)
+      readonly property real pad: window.highlightPad
       x: window.iconX - pad
       y: window.iconY - pad
       width: window.iconSize + pad * 2
       height: window.iconSize + pad * 2
-      radius: Math.round(window.iconSize * 0.24)
+      radius: Math.max(4, Math.round((window.iconSize + pad * 2) * 0.22))
       color: Util.alpha(Commons.Color.bar.text, 0.13)
       opacity: appSlot.appFocused && !appSlot.lifted ? 1 : 0
       transform: Translate {
