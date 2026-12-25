@@ -56,6 +56,11 @@ Item {
     path: root.notifDir + "/history.json"
   }
 
+  WatchedFile {
+    id: launcherHidesFile
+    path: root.omarchyPath + "/default/omarchy/launcher.hides"
+  }
+
   function parseJsonObject(text) {
     if (!text || !text.trim()) return ({})
     try {
@@ -160,6 +165,59 @@ Item {
   readonly property bool clickActiveMinimizes: pluginSettings.clickActiveMinimizes === true
 
   // Built-in AppLibrary fallback for cloned service plugins
+  property var desktopHiddenIds: ({})
+  property var desktopClickModes: ({})
+
+  readonly property var configuredHiddenIds: {
+    var map = ({})
+    var lines = String(launcherHidesFile.text || "").split(/\n/)
+    for (var i = 0; i < lines.length; i++) {
+      var id = DockModel.normalizeId(lines[i])
+      if (id.length > 0) map[id] = true
+    }
+    return map
+  }
+
+  Process {
+    id: desktopEntryScanProc
+    command: [root.omarchyPath + "/shell/services/desktop-entries.sh", Quickshell.env("XDG_CURRENT_DESKTOP") || "Hyprland"]
+    stdout: StdioCollector {
+      onStreamFinished: {
+        var hidden = ({})
+        var clicks = ({})
+        var lines = String(text || "").split(/\n/)
+        for (var i = 0; i < lines.length; i++) {
+          var fields = lines[i].split("\t")
+          var id = DockModel.normalizeId(fields[fields.length - 1])
+          if (!id) continue
+          if (fields[0] === "hidden") hidden[id] = true
+          else if (fields[0] === "dock-click") clicks[id] = fields[1]
+        }
+        root.desktopHiddenIds = hidden
+        root.desktopClickModes = clicks
+        localAppLibrary.appsChanged()
+      }
+    }
+  }
+
+  Component {
+    id: appRemovalProc
+    Process {
+      stdout: SplitParser {
+        onRead: function(line) { if (line === "terminal") localAppLibrary.removalNeedsTerminal() }
+      }
+      onExited: destroy()
+    }
+  }
+
+  Connections {
+    target: DesktopEntries.applications
+    function onValuesChanged() {
+      if (!desktopEntryScanProc.running) desktopEntryScanProc.running = true
+      localAppLibrary.appsChanged()
+    }
+  }
+
   QtObject {
     id: localAppLibrary
 
@@ -167,6 +225,12 @@ Item {
     signal removalNeedsTerminal()
 
     readonly property string themeRev: String(iconRevisionFile.text || "").trim()
+
+    function isHidden(entry) {
+      if (!entry || entry.noDisplay) return true
+      var id = DockModel.normalizeId(entry.id)
+      return root.configuredHiddenIds[id] === true || root.desktopHiddenIds[id] === true
+    }
 
     function entryName(entry) {
       return entry ? String(entry.name || entry.id || "") : ""
@@ -200,23 +264,35 @@ Item {
       return Quickshell.iconPath("application-x-executable", true)
     }
 
+    // AppGrid.qml expects rows of `{ entry }` objects:
+    // `rows.map(function(row) { return row.entry })`
     function sortedEntries(query) {
       var q = String(query || "").trim().toLowerCase()
-      var values = DesktopEntries.applications.values
-      var out = []
+      var values = DesktopEntries.applications.values || []
+      var scored = []
       for (var i = 0; i < values.length; i++) {
         var e = values[i]
-        if (!e || e.noDisplay) continue
+        if (isHidden(e)) continue
+        var name = String(e.name || e.id || "")
+        var lowerName = name.toLowerCase()
+        var rank = 2
         if (q.length > 0) {
-          var hay = (String(e.name || "") + " " + String(e.genericName || "") + " " + String(e.comment || "") + " " + String(e.id || "")).toLowerCase()
-          if (hay.indexOf(q) < 0) continue
+          if (lowerName.indexOf(q) === 0) {
+            rank = 0
+          } else if (lowerName.indexOf(q) > 0) {
+            rank = 1
+          } else {
+            var hay = (String(e.genericName || "") + " " + String(e.comment || "") + " " + String(e.id || "") + " " + (e.keywords ? e.keywords.join(" ") : "")).toLowerCase()
+            if (hay.indexOf(q) < 0) continue
+          }
         }
-        out.push(e)
+        scored.push({ entry: e, name: name, rank: rank })
       }
-      out.sort(function(a, b) {
-        return String(a.name || a.id || "").localeCompare(String(b.name || b.id || ""))
+      scored.sort(function(a, b) {
+        if (a.rank !== b.rank) return a.rank - b.rank
+        return a.name.localeCompare(b.name)
       })
-      return out
+      return scored
     }
 
     function terminalCommand(entry) {
@@ -237,7 +313,8 @@ Item {
     }
 
     function dockClickMode(desktopId) {
-      var id = String(desktopId || "")
+      var id = DockModel.normalizeId(desktopId)
+      if (root.desktopClickModes[id]) return root.desktopClickModes[id]
       if (id === "omarchy-terminal" || id === "omarchy-agent") return "new"
       return ""
     }
@@ -245,7 +322,14 @@ Item {
     function refreshIcons() {}
     function refreshVersions() {}
     function version(entry) { return "" }
-    function remove(desktopId, name) {}
+    function remove(desktopId, name) {
+      var id = String(desktopId || "")
+      if (!id) return
+      appRemovalProc.createObject(root, {
+        command: ["bash", "-lc", "exec \"$@\"", "bash", root.omarchyPath + "/bin/omarchy-remove-launcher-entry", id, String(name || id)],
+        running: true
+      })
+    }
   }
 
   readonly property var appLibrary: root.shell && root.shell.appLibrary ? root.shell.appLibrary : localAppLibrary
@@ -1025,6 +1109,7 @@ Item {
 
   Component.onCompleted: {
     releaseNoWarp()
+    desktopEntryScanProc.running = true
     refresh()
     syncItemModel()
     refreshStacks()
@@ -1139,6 +1224,7 @@ Item {
         lumiUnreadCount: root.lumiUnreadCount,
         trashCount: root.trashCount,
         downloadsCount: root.downloadEntries.length,
+        appGridEntries: root.appLibrary ? root.appLibrary.sortedEntries("").length : 0,
         modes: root.modes,
         windows: windows
       })

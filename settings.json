@@ -1,6 +1,6 @@
 {
   "visibilityOverride": "floating",
-  "iconSize": 36,
+  "iconSize": 30,
   "magnification": "subtle",
   "indicatorStyle": "dots",
   "showWindowPopover": true,
