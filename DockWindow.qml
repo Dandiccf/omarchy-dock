@@ -78,15 +78,19 @@ PanelWindow {
   readonly property bool hoverCardOpen: contentShown && hoverCardActive
 
   readonly property int gap: Style.spacing.xs
-  readonly property int iconSize: Math.round((dock ? dock.effectiveIconSize : 36) * Style.fontScale)
-  readonly property int iconInset: Math.max(Style.spacing.md, Math.round(iconSize * 0.30))
-  readonly property int slotSize: iconSize + iconInset * 2
+  readonly property real iconSize: (dock ? dock.effectiveIconSize : 36) * Style.fontScale
+  readonly property real iconInset: Math.max(Style.spacing.md, iconSize * 0.30)
+  readonly property real slotSize: iconSize + iconInset * 2
+  // Constant ceiling used for PanelWindow dimensions so dragging the divider
+  // never resizes the Wayland layer surface or reallocates its dmabuf swapchain.
+  readonly property int maxIconSize: Math.ceil(72 * Style.fontScale)
+  readonly property int maxSlotSize: maxIconSize + Math.max(Style.spacing.md, Math.ceil(maxIconSize * 0.30)) * 2
   readonly property int shelfInset: Style.spacing.xxs
   // Nudge icons slightly inward away from the screen edge so the GNOME-style
   // running indicator dots sit cleanly inside the shelf with balanced padding.
-  readonly property int iconEdgeNudge: Math.max(3, Math.round(4 * Style.fontScale))
-  readonly property int iconX: leftInset + iconInset + (position === "left" ? iconEdgeNudge : position === "right" ? -iconEdgeNudge : 0)
-  readonly property int iconY: topInset + iconInset + (position === "top" ? iconEdgeNudge : position === "bottom" ? -iconEdgeNudge : 0)
+  readonly property real iconEdgeNudge: Math.max(3, 4 * Style.fontScale)
+  readonly property real iconX: leftInset + iconInset + (position === "left" ? iconEdgeNudge : position === "right" ? -iconEdgeNudge : 0)
+  readonly property real iconY: topInset + iconInset + (position === "top" ? iconEdgeNudge : position === "bottom" ? -iconEdgeNudge : 0)
   readonly property int leftInset: position === "left" ? gap : 0
   readonly property int topInset: position === "top" ? gap : 0
   readonly property int separatorIndex: dock ? dock.separatorIndex : -1
@@ -424,17 +428,17 @@ PanelWindow {
     right: window.position !== "left"
   }
 
-  implicitWidth: window.vertical ? window.gap + window.slotSize + window.popupRoom + window.submenuRoom : 0
-  implicitHeight: window.vertical ? 0 : window.gap + window.slotSize + window.popupRoom
+  implicitWidth: window.vertical ? window.gap + window.maxSlotSize + window.popupRoom + window.submenuRoom : 0
+  implicitHeight: window.vertical ? 0 : window.gap + window.maxSlotSize + window.popupRoom
 
   mask: Region {
-    item: window.contentShown ? body : null
+    item: window.resizingDock ? window.contentItem : (window.contentShown ? body : null)
 
-    Region { item: window.shown && window.autohide ? edgeTrigger : null }
-    Region { item: menu.visible ? menu : null }
-    Region { item: submenu.visible ? submenu : null }
-    Region { item: hoverCard.visible ? hoverCard : null }
-    Region { item: hoverBridge.visible ? hoverBridge : null }
+    Region { item: !window.resizingDock && window.shown && window.autohide ? edgeTrigger : null }
+    Region { item: !window.resizingDock && menu.visible ? menu : null }
+    Region { item: !window.resizingDock && submenu.visible ? submenu : null }
+    Region { item: !window.resizingDock && hoverCard.visible ? hoverCard : null }
+    Region { item: !window.resizingDock && hoverBridge.visible ? hoverBridge : null }
   }
 
   onAutohideChanged: window.revealed = false
@@ -595,8 +599,8 @@ PanelWindow {
     Item {
       id: slots
       anchors.centerIn: parent
-      readonly property int mainLength: window.slotSize * (appRepeater.count + 1) + window.separatorExtent
-      readonly property int crossLength: window.slotSize + window.gap
+      readonly property real mainLength: window.slotSize * (appRepeater.count + 1) + window.separatorExtent
+      readonly property real crossLength: window.slotSize + window.gap
       implicitWidth: window.vertical ? crossLength : mainLength
       implicitHeight: window.vertical ? mainLength : crossLength
 
@@ -679,13 +683,13 @@ PanelWindow {
             else rawDelta = sectionDivider.pressCoord - current
 
             var scaledDelta = rawDelta / Math.max(0.5, Style.fontScale)
-            var nextSize = Math.max(24, Math.min(72, Math.round(sectionDivider.startSize + scaledDelta)))
-            if (window.dock.liveIconSize !== nextSize) window.dock.liveIconSize = nextSize
+            var nextSize = Math.max(24, Math.min(72, sectionDivider.startSize + scaledDelta))
+            window.dock.liveIconSize = nextSize
           }
 
           onReleased: function(event) {
             if (!window.resizingDock || !window.dock) return
-            var finalSize = window.dock.liveIconSize
+            var finalSize = Math.round(window.dock.liveIconSize)
             window.resizingDock = false
             window.dock.liveIconSize = 0
             if (finalSize >= 24 && finalSize <= 72 && finalSize !== sectionDivider.startSize) {
@@ -1150,7 +1154,9 @@ PanelWindow {
     Image {
       id: current
       anchors.fill: parent
-      sourceSize: Qt.size(window.iconSize * 2, window.iconSize * 2)
+      // Fixed high-res mipmapped decode ceiling so live drag-resizing scales
+      // purely on the GPU without re-decoding every icon on each frame.
+      sourceSize: Qt.size(window.maxIconSize * 2, window.maxIconSize * 2)
       fillMode: Image.PreserveAspectFit
       asynchronous: true
       smooth: true
@@ -1210,7 +1216,7 @@ PanelWindow {
       id: resizeBadgeText
       anchors.centerIn: parent
       textFormat: Text.PlainText
-      text: window.dock ? (window.dock.effectiveIconSize + " px") : ""
+      text: window.dock ? (Math.round(window.dock.effectiveIconSize) + " px") : ""
       color: Commons.Color.popups.text
       font.family: Style.font.family
       font.pixelSize: Style.font.bodySmall
