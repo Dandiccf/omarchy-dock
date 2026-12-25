@@ -4,7 +4,8 @@
   "name": "Enhanced Dock",
   "version": "1.1.0",
   "author": "Dandiccf",
-  "description": "macOS & GNOME-inspired app dock for Omarchy: live window previews, GNOME running dots, resizeable dividers, Downloads stack & Trash, intellihide, Lumi/notification badges, and floating-only mode",
+  "license": "MIT",
+  "description": "macOS & GNOME-inspired drop-in upgrade for Omarchy 4.6's native dock: live window previews, GNOME running dots, resizeable dividers, Downloads stack & Trash, intellihide, Lumi/notification badges, optical icon normalization, and floating-only mode",
   "repository": "https://github.com/Dandiccf/omarchy-dock",
   "kinds": [
     "service"
