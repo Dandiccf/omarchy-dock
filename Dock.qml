@@ -102,7 +102,7 @@ Item {
 
   readonly property var defaultPluginSettings: ({
     visibilityOverride: "floating",
-    iconSize: 36,
+    iconSize: 38,
     magnification: "subtle",
     indicatorStyle: "dots",
     showWindowPopover: true,
@@ -111,6 +111,7 @@ Item {
     bounceAnimation: true,
     dragOffUnpin: true,
     showBadges: true,
+    opticalNormalize: true,
     isolateWorkspace: false,
     showSeparator: true,
     showStacks: true,
@@ -149,7 +150,7 @@ Item {
   property real liveIconSize: 0
   readonly property int configuredIconSize: {
     var s = Number(pluginSettings.iconSize)
-    return (isFinite(s) && s >= 24 && s <= 72) ? Math.round(s) : 36
+    return (isFinite(s) && s >= 24 && s <= 72) ? Math.round(s) : 38
   }
   readonly property real effectiveIconSize: liveIconSize >= 24 && liveIconSize <= 72 ? liveIconSize : configuredIconSize
   readonly property string magnification: {
@@ -166,6 +167,7 @@ Item {
   readonly property bool bounceAnimation: pluginSettings.bounceAnimation !== false
   readonly property bool dragOffUnpin: pluginSettings.dragOffUnpin !== false
   readonly property bool showBadges: pluginSettings.showBadges !== false
+  readonly property bool opticalNormalize: pluginSettings.opticalNormalize !== false
   readonly property bool isolateWorkspace: pluginSettings.isolateWorkspace === true
   readonly property bool showSeparator: pluginSettings.showSeparator !== false
   readonly property bool showStacks: pluginSettings.showStacks !== false

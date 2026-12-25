@@ -70,8 +70,12 @@ PanelWindow {
     var mx = mIpc && mIpc.x !== undefined ? mIpc.x : 0
     var my = mIpc && mIpc.y !== undefined ? mIpc.y : 0
     var reserved = mIpc && mIpc.reserved ? mIpc.reserved : [0, 0, 0, 0]
-    var dw = Math.max(window.slotSize * 2, slots.implicitWidth)
-    var dh = Math.max(window.slotSize, slots.implicitHeight)
+    var dw = window.vertical
+      ? Math.max(window.slotDepth, slots.implicitWidth)
+      : Math.max(window.slotSpan * 2, slots.implicitWidth)
+    var dh = window.vertical
+      ? Math.max(window.slotSpan * 2, slots.implicitHeight)
+      : Math.max(window.slotDepth, slots.implicitHeight)
     var dx = 0
     var dy = 0
     if (window.position === "bottom") {
@@ -136,34 +140,33 @@ PanelWindow {
   readonly property bool hoverCardOpen: contentShown && hoverCardActive
 
   readonly property int gap: Style.spacing.xs
-  readonly property real iconSize: (dock ? dock.effectiveIconSize : 36) * Style.fontScale
-  readonly property int shelfInset: Style.spacing.xxs
-  readonly property real highlightPad: Math.max(3, Math.round(iconSize * 0.09))
-  readonly property int inwardShelfClear: Math.max(3, Math.round(3 * Style.fontScale))
-  readonly property int edgeDotReserve: Math.max(9, Math.round(9 * Style.fontScale))
-  // Sized so [shelf border -> inwardShelfClear -> highlightPad -> iconSize -> highlightPad -> edgeDotReserve -> shelf border]
-  // always fits strictly inside the shelf across the entire 24px..72px resize range.
-  readonly property real slotSize: iconSize + (shelfInset + highlightPad) * 2 + inwardShelfClear + edgeDotReserve
-  readonly property real iconInset: (slotSize - iconSize) / 2
+  readonly property real iconSize: (dock ? dock.effectiveIconSize : 38) * Style.fontScale
+  readonly property int shelfInset: Math.max(1, Math.round(2 * Style.fontScale))
+  readonly property real highlightPad: Math.max(2, Math.round(iconSize * 0.06))
+  readonly property int inwardShelfClear: Math.max(2, Math.round(2 * Style.fontScale))
+  readonly property int edgeDotReserve: Math.max(6, Math.round(iconSize * 0.17))
+  // Cross-axis thickness (perpendicular to screen edge): slim macOS/GNOME shelf
+  // ratio (~76-82% icon-to-shelf height) while keeping highlight & dots inside.
+  readonly property real slotDepth: iconSize + (shelfInset + highlightPad) * 2 + inwardShelfClear + edgeDotReserve
+  // Along-axis pitch (icon center to icon center): tight macOS/GNOME rhythm
+  // (~22% gap between icons instead of square slotDepth padding).
+  readonly property real iconGap: Math.max(6, Math.round(iconSize * 0.22))
+  readonly property real slotSpan: iconSize + iconGap
   readonly property int maxIconSize: Math.ceil(72 * Style.fontScale)
-  readonly property int maxSlotSize: maxIconSize + (shelfInset + Math.ceil(maxIconSize * 0.09)) * 2 + inwardShelfClear + edgeDotReserve
+  readonly property int maxSlotDepth: maxIconSize + (shelfInset + Math.ceil(maxIconSize * 0.06)) * 2 + inwardShelfClear + Math.ceil(maxIconSize * 0.17)
   readonly property int leftInset: position === "left" ? gap : 0
   readonly property int topInset: position === "top" ? gap : 0
-  readonly property real iconX: leftInset + (
-    position === "left" ? (shelfInset + edgeDotReserve + highlightPad)
-    : position === "right" ? (shelfInset + inwardShelfClear + highlightPad)
-    : iconInset
-  )
-  readonly property real iconY: topInset + (
-    position === "top" ? (shelfInset + edgeDotReserve + highlightPad)
-    : position === "bottom" ? (shelfInset + inwardShelfClear + highlightPad)
-    : iconInset
-  )
+  readonly property real iconX: window.vertical
+    ? (leftInset + (position === "left" ? (shelfInset + edgeDotReserve + highlightPad) : (shelfInset + inwardShelfClear + highlightPad)))
+    : ((slotSpan - iconSize) / 2)
+  readonly property real iconY: window.vertical
+    ? ((slotSpan - iconSize) / 2)
+    : (topInset + (position === "top" ? (shelfInset + edgeDotReserve + highlightPad) : (shelfInset + inwardShelfClear + highlightPad)))
 
   readonly property int separatorIndex: dock ? dock.separatorIndex : -1
-  readonly property int separatorExtent: separatorIndex > 0 ? Style.space(16) : 0
+  readonly property int separatorExtent: separatorIndex > 0 ? Math.max(10, Math.round(iconSize * 0.30)) : 0
   readonly property bool stacksShown: !!dock && dock.showStacks
-  readonly property int stackDividerExtent: stacksShown ? Style.space(16) : 0
+  readonly property int stackDividerExtent: stacksShown ? Math.max(10, Math.round(iconSize * 0.30)) : 0
   readonly property int appCount: dock ? dock.items.length : 0
   readonly property real pulseOpacity: 0.7
 
@@ -202,14 +205,14 @@ PanelWindow {
   }
 
   function slotAxisPos(idx) {
-    var base = window.slotSize + idx * window.slotSize
+    var base = window.slotSpan + idx * window.slotSpan
     if (window.separatorIndex > 0 && idx >= window.separatorIndex) base += window.separatorExtent
     return base
   }
 
-  readonly property real stackDividerPos: window.slotSize * (window.appCount + 1) + window.separatorExtent
+  readonly property real stackDividerPos: window.slotSpan * (window.appCount + 1) + window.separatorExtent
   readonly property real downloadsSlotPos: stackDividerPos + window.stackDividerExtent
-  readonly property real trashSlotPos: downloadsSlotPos + window.slotSize
+  readonly property real trashSlotPos: downloadsSlotPos + window.slotSpan
 
   // Drag / reorder / drag-off-to-unpin state
   property int dragIndex: -1
@@ -219,7 +222,7 @@ PanelWindow {
   property bool draggedItemPinned: false
   property Item draggedSlotItem: null
   readonly property bool dragging: dragIndex >= 0
-  readonly property bool dragUnpinReady: dragging && draggedItemPinned && !!dock && dock.dragOffUnpin && dragCrossOffset > window.slotSize * 1.15
+  readonly property bool dragUnpinReady: dragging && draggedItemPinned && !!dock && dock.dragOffUnpin && dragCrossOffset > window.slotDepth * 1.1
   property bool animateShifts: true
   property bool hoverStale: false
   property point dropPoint
@@ -325,7 +328,7 @@ PanelWindow {
     if (!window.dock) return
     window.dock.moveScreen = window.screen
     window.dock.moveLength = window.vertical ? body.height : body.width
-    window.dock.moveThickness = window.slotSize
+    window.dock.moveThickness = window.slotDepth
     window.dock.moveEdge = DockModel.nearestEdge(point.x, point.y, window.screen.width, window.screen.height, window.barEdge)
   }
 
@@ -349,12 +352,12 @@ PanelWindow {
   function moveExternalDrag(screenX, screenY) {
     var at = window.origin()
     var point = Qt.point(screenX - at.x - body.x, screenY - at.y - body.y)
-    var reach = window.slotSize
+    var reach = window.slotDepth
     var along = window.vertical ? point.y : point.x
     var across = window.vertical ? point.x : point.y
     var length = window.vertical ? body.height : body.width
     var depth = window.vertical ? body.width : body.height
-    var near = along >= -window.slotSize && along <= length + window.slotSize && across >= -reach && across <= depth + reach
+    var near = along >= -window.slotSpan && along <= length + window.slotSpan && across >= -reach && across <= depth + reach
     if (window.shown && window.autohide && near) window.revealed = true
     window.insertIndex = window.shown && near ? window.slotIndexAt(point) : -1
   }
@@ -373,10 +376,10 @@ PanelWindow {
 
   function slotIndexAt(point) {
     var along = window.vertical ? point.y : point.x
-    var first = window.slotSize
+    var first = window.slotSpan
     var adjusted = along - first
     var pCount = window.dock ? window.dock.pinnedCount : 0
-    return Math.max(0, Math.min(pCount, Math.round(adjusted / window.slotSize)))
+    return Math.max(0, Math.min(pCount, Math.round(adjusted / window.slotSpan)))
   }
 
   property var menuItem: null
@@ -540,8 +543,8 @@ PanelWindow {
     right: window.position !== "left"
   }
 
-  implicitWidth: window.vertical ? window.gap + window.maxSlotSize + window.popupRoom + window.submenuRoom : 0
-  implicitHeight: window.vertical ? 0 : window.gap + window.maxSlotSize + window.popupRoom
+  implicitWidth: window.vertical ? window.gap + window.maxSlotDepth + window.popupRoom + window.submenuRoom : 0
+  implicitHeight: window.vertical ? 0 : window.gap + window.maxSlotDepth + window.popupRoom
 
   mask: Region {
     item: (window.resizingDock || window.dragging) ? window.contentItem : (window.contentShown ? body : null)
@@ -585,8 +588,8 @@ PanelWindow {
   Item {
     id: edgeTrigger
 
-    readonly property int margin: Math.round((window.slotSize + window.gap) / 2)
-    readonly property int depth: window.tucked ? (window.gap + Style.spacing.xxs) * 2 : window.gap + window.slotSize + margin
+    readonly property int margin: Math.round((window.slotDepth + window.gap) / 2)
+    readonly property int depth: window.tucked ? (window.gap + Style.spacing.xxs) * 2 : window.gap + window.slotDepth + margin
     readonly property int length: (window.vertical ? body.height : body.width) + margin * 2
 
     x: window.position === "left" ? 0 : window.position === "right" ? window.width - depth : body.x - margin
@@ -612,7 +615,7 @@ PanelWindow {
   // Glassy shelf behind icons, indicators, dividers, and stacks
   Rectangle {
     readonly property int inset: window.shelfInset
-    readonly property int past: Style.spacing.xs
+    readonly property int past: Math.max(Style.spacing.xs, Math.round(window.iconGap * 0.5))
 
     id: shelf
 
@@ -631,16 +634,16 @@ PanelWindow {
       function onGlassyChanged() { Qt.callLater(shelf.place) }
     }
 
-    visible: on && window.present && body.tuck < window.slotSize + window.gap
+    visible: on && window.present && body.tuck < window.slotDepth + window.gap
     opacity: body.opacity
     color: Util.alpha(Commons.Color.background, 0.42)
     border.width: Style.normalBorderWidth
     border.color: Util.alpha(Commons.Color.popups.border, 0.35)
-    radius: Math.round((window.slotSize - inset * 2) * 0.26)
+    radius: Math.round((window.slotDepth - inset * 2) * 0.26)
     x: window.vertical ? body.x + window.leftInset + inset : body.x - past
     y: window.vertical ? body.y - past : body.y + window.topInset + inset
-    width: window.vertical ? window.slotSize - inset * 2 : body.width + past * 2
-    height: window.vertical ? body.height + past * 2 : window.slotSize - inset * 2
+    width: window.vertical ? window.slotDepth - inset * 2 : body.width + past * 2
+    height: window.vertical ? body.height + past * 2 : window.slotDepth - inset * 2
   }
 
   Item {
@@ -655,7 +658,7 @@ PanelWindow {
     width: slots.implicitWidth
     height: slots.implicitHeight
 
-    readonly property real tuckTarget: window.tucked ? window.slotSize + window.gap : 0
+    readonly property real tuckTarget: window.tucked ? window.slotDepth + window.gap : 0
     property real tuck: 0
     property int tuckWorkspace: -1
 
@@ -728,9 +731,9 @@ PanelWindow {
     Item {
       id: slots
       anchors.centerIn: parent
-      readonly property real stacksLength: window.stacksShown ? (window.stackDividerExtent + window.slotSize * 2) : 0
-      readonly property real mainLength: window.slotSize * (appRepeater.count + 1) + window.separatorExtent + stacksLength
-      readonly property real crossLength: window.slotSize + window.gap
+      readonly property real stacksLength: window.stacksShown ? (window.stackDividerExtent + window.slotSpan * 2) : 0
+      readonly property real mainLength: window.slotSpan * (appRepeater.count + 1) + window.separatorExtent + stacksLength
+      readonly property real crossLength: window.slotDepth + window.gap
       implicitWidth: window.vertical ? crossLength : mainLength
       implicitHeight: window.vertical ? mainLength : crossLength
 
@@ -739,13 +742,13 @@ PanelWindow {
         y: 0
       }
 
-      readonly property real trailingInsertShift: window.insertIndex >= 0 ? window.slotSize / 2 : 0
+      readonly property real trailingInsertShift: window.insertIndex >= 0 ? window.slotSpan / 2 : 0
 
       // Divider 1: separates Pinned Hub from Unpinned Running apps (drag to resize)
       DockDivider {
         id: sectionDivider
         visible: window.separatorIndex > 0
-        axisPos: window.slotSize + window.separatorIndex * window.slotSize + slots.trailingInsertShift
+        axisPos: window.slotSpan + window.separatorIndex * window.slotSpan + slots.trailingInsertShift
         extent: window.separatorExtent
       }
 
@@ -861,28 +864,28 @@ PanelWindow {
   component DockDivider: Item {
     id: divider
     property real axisPos: 0
-    property int extent: Style.space(16)
+    property int extent: Style.space(12)
     property real pressCoord: 0
-    property int startSize: 36
+    property int startSize: 38
 
     x: window.vertical ? 0 : axisPos
     y: window.vertical ? axisPos : 0
-    width: window.vertical ? (window.slotSize + window.gap) : extent
-    height: window.vertical ? extent : (window.slotSize + window.gap)
+    width: window.vertical ? (window.slotDepth + window.gap) : extent
+    height: window.vertical ? extent : (window.slotDepth + window.gap)
 
     Behavior on x { enabled: window.animateShifts && !window.resizingDock; NumberAnimation { duration: Style.duration(150); easing.type: Easing.OutCubic } }
     Behavior on y { enabled: window.animateShifts && !window.resizingDock; NumberAnimation { duration: Style.duration(150); easing.type: Easing.OutCubic } }
 
     Rectangle {
-      readonly property int barLength: Math.round(window.iconSize * 0.65)
+      readonly property int barLength: Math.round(window.iconSize * 0.62)
       readonly property int barThick: (divMouse.containsMouse || (window.resizingDock && window.resizingDivider === divider)) ? 3 : 2
 
       x: window.vertical
-        ? window.leftInset + Math.round((window.slotSize - barLength) / 2)
+        ? window.leftInset + Math.round((window.slotDepth - barLength) / 2)
         : Math.round((parent.width - barThick) / 2)
       y: window.vertical
         ? Math.round((parent.height - barThick) / 2)
-        : window.topInset + Math.round((window.slotSize - barLength) / 2)
+        : window.topInset + Math.round((window.slotDepth - barLength) / 2)
       width: window.vertical ? barLength : barThick
       height: window.vertical ? barThick : barLength
       radius: barThick / 2
@@ -964,7 +967,7 @@ PanelWindow {
         window.resizingDock = false
         window.resizingDivider = null
         window.dock.liveIconSize = 0
-        window.dock.setPluginSetting("iconSize", 36)
+        window.dock.setPluginSetting("iconSize", 38)
       }
     }
   }
@@ -976,8 +979,8 @@ PanelWindow {
     property bool pressed: mouse.pressed
     property alias mouse: mouse
 
-    width: window.slotSize + (window.vertical ? window.gap : 0)
-    height: window.slotSize + (window.vertical ? 0 : window.gap)
+    width: window.vertical ? (window.slotDepth + window.gap) : window.slotSpan
+    height: window.vertical ? window.slotSpan : (window.slotDepth + window.gap)
 
     MouseArea {
       id: mouse
@@ -991,7 +994,7 @@ PanelWindow {
   component AppsSlot: Slot {
     id: appsSlot
 
-    property real displayedShift: window.insertIndex >= 0 ? -window.slotSize / 2 : 0
+    property real displayedShift: window.insertIndex >= 0 ? -window.slotSpan / 2 : 0
     property point pressPoint
     property bool dragged: false
 
@@ -1079,14 +1082,14 @@ PanelWindow {
       Behavior on scale { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
 
       Grid {
-        readonly property real square: Math.round(window.iconSize * 0.185 * Screen.devicePixelRatio) / Screen.devicePixelRatio
+        readonly property real square: Math.round(window.iconSize * 0.195 * Screen.devicePixelRatio) / Screen.devicePixelRatio
         property color tint: Commons.Color.bar.text
 
         Behavior on tint { ColorAnimation { duration: Style.duration(250); easing.type: Easing.OutCubic } }
 
         anchors.centerIn: parent
         columns: 3
-        spacing: Math.round(window.iconSize * 0.09)
+        spacing: Math.round(window.iconSize * 0.085)
 
         Repeater {
           model: 9
@@ -1161,12 +1164,12 @@ PanelWindow {
       }
     }
 
-    readonly property real shift: window.insertIndex >= 0 ? (index >= window.insertIndex ? 1 : -1) * window.slotSize / 2
+    readonly property real shift: window.insertIndex >= 0 ? (index >= window.insertIndex ? 1 : -1) * window.slotSpan / 2
       : !window.dragging ? 0
       : lifted ? window.dragOffset
       : window.dragUnpinReady ? 0
-      : (window.dragIndex < index && index <= window.dropIndex) ? -window.slotSize
-      : (window.dropIndex <= index && index < window.dragIndex) ? window.slotSize
+      : (window.dragIndex < index && index <= window.dropIndex) ? -window.slotSpan
+      : (window.dropIndex <= index && index < window.dragIndex) ? window.slotSpan
       : 0
     property real displayedShift: shift
 
@@ -1220,7 +1223,7 @@ PanelWindow {
       window.dragOffset = delta
       window.dragCrossOffset = (window.draggedItemPinned && window.dock && window.dock.dragOffUnpin && crossDelta > Style.space(16))
         ? crossDelta : 0
-      var rawDrop = DockModel.dropIndex(appSlot.index, delta, window.slotSize, appRepeater.count)
+      var rawDrop = DockModel.dropIndex(appSlot.index, delta, window.slotSpan, appRepeater.count)
       if (window.draggedItemPinned && window.dock) {
         var maxPinIdx = Math.max(0, window.dock.pinnedCount - 1)
         rawDrop = Math.max(0, Math.min(maxPinIdx, rawDrop))
@@ -1346,24 +1349,24 @@ PanelWindow {
       id: indicatorWrap
       visible: (appSlot.dotCount > 0 || appSlot.onlyOtherWorkspace || appSlot.launching) && !appSlot.lifted
       readonly property bool dashes: appSlot.indStyle === "dashes"
-      readonly property int dotThick: dashes ? 3 : 4
-      readonly property int dotLong: dashes ? (appSlot.dotCount === 1 ? 10 : appSlot.dotCount === 2 ? 7 : 5) : 4
+      readonly property int dotThick: dashes ? 3 : (window.iconSize < 30 ? 3 : 4)
+      readonly property int dotLong: dashes ? (appSlot.dotCount === 1 ? 10 : appSlot.dotCount === 2 ? 7 : 5) : dotThick
       readonly property int dotGap: dashes ? 2 : 3
-      readonly property int edgeOffset: window.shelfInset + 3
+      readonly property int edgeOffset: window.shelfInset + Math.max(2, Math.round((window.edgeDotReserve - dotThick) / 2))
 
-      width: window.vertical ? dotThick : window.slotSize
-      height: window.vertical ? window.slotSize : dotThick
+      width: window.vertical ? dotThick : window.slotSpan
+      height: window.vertical ? window.slotSpan : dotThick
 
       x: window.position === "left"
         ? window.leftInset + edgeOffset
         : window.position === "right"
-          ? window.leftInset + window.slotSize - edgeOffset - dotThick
-          : window.leftInset
+          ? window.leftInset + window.slotDepth - edgeOffset - dotThick
+          : 0
       y: window.position === "top"
         ? window.topInset + edgeOffset
         : window.position === "bottom"
-          ? window.topInset + window.slotSize - edgeOffset - dotThick
-          : window.topInset
+          ? window.topInset + window.slotDepth - edgeOffset - dotThick
+          : 0
 
       transform: Translate {
         x: window.vertical ? 0 : appSlot.displayedShift
@@ -1472,6 +1475,12 @@ PanelWindow {
     id: appIcon
 
     property url source
+    // Omarchy's Papercraft/Arcade SVGs (in ~/.local/state/omarchy/...) leave
+    // ~15-22% transparent padding inside their 512x512 canvas, whereas standard
+    // third-party app squircles fill ~90%+. Scaling themed SVGs by 1.13x brings
+    // them to uniform macOS/GNOME visual weight without clipping.
+    readonly property bool isOmarchyThemedIcon: String(appIcon.source).indexOf("/.local/state/omarchy/") >= 0
+    readonly property real opticalScale: (isOmarchyThemedIcon && window.dock && window.dock.opticalNormalize) ? 1.13 : 1.0
 
     function reveal() {
       if (current.status !== Image.Loading && previous.source.toString() !== "") fadeIn.restart()
@@ -1489,6 +1498,7 @@ PanelWindow {
     Image {
       id: previous
       anchors.fill: parent
+      scale: appIcon.opticalScale
       sourceSize: current.sourceSize
       fillMode: Image.PreserveAspectFit
       asynchronous: true
@@ -1499,6 +1509,7 @@ PanelWindow {
     Image {
       id: current
       anchors.fill: parent
+      scale: appIcon.opticalScale
       sourceSize: Qt.size(window.maxIconSize * 2, window.maxIconSize * 2)
       fillMode: Image.PreserveAspectFit
       asynchronous: true
@@ -2758,7 +2769,7 @@ PanelWindow {
       }
 
       Repeater {
-        model: [[32, window.tr("compactSize")], [36, window.tr("defaultSize")], [44, window.tr("largeSize")], [52, window.tr("extraLargeSize")]]
+        model: [[32, window.tr("compactSize")], [38, window.tr("defaultSize")], [44, window.tr("largeSize")], [52, window.tr("extraLargeSize")]]
 
         delegate: PopupMenuRow {
           required property var modelData
@@ -2773,8 +2784,8 @@ PanelWindow {
       }
 
       PopupMenuRow {
-        readonly property int sz: window.dock ? window.dock.configuredIconSize : 36
-        visible: window.openSubmenu === "size" && sz !== 32 && sz !== 36 && sz !== 44 && sz !== 52
+        readonly property int sz: window.dock ? window.dock.configuredIconSize : 38
+        visible: window.openSubmenu === "size" && sz !== 32 && sz !== 38 && sz !== 44 && sz !== 52
         text: window.tr("customSize", sz)
         checked: true
         onTriggered: window.closeMenu()
@@ -2850,6 +2861,13 @@ PanelWindow {
         text: window.tr("optBadges")
         checked: !!window.dock && window.dock.showBadges
         onTriggered: window.dock.setPluginSetting("showBadges", !window.dock.showBadges)
+      }
+
+      PopupMenuRow {
+        visible: window.openSubmenu === "options"
+        text: window.tr("optOpticalScale")
+        checked: !!window.dock && window.dock.opticalNormalize
+        onTriggered: window.dock.setPluginSetting("opticalNormalize", !window.dock.opticalNormalize)
       }
 
       PopupMenuRow {
