@@ -72,13 +72,13 @@ PanelWindow {
   readonly property bool menuOpen: menuItem !== null || settingsMenu
   // Keep hoverCardActive independent of contentShown/tucked so there is never
   // a binding loop between hoverCardOpen -> contentShown -> tucked.
-  readonly property bool hoverCardActive: !window.menuOpen && !window.dragging && !window.movingDock && hoveredSlot !== null && hoveredKey !== ""
-  readonly property bool tucked: autohide && !(revealed || menuOpen || hoverCardActive || dragging || movingDock || holdOpen || insertIndex >= 0)
+  readonly property bool hoverCardActive: !window.menuOpen && !window.dragging && !window.movingDock && !window.resizingDock && hoveredSlot !== null && hoveredKey !== ""
+  readonly property bool tucked: autohide && !(revealed || menuOpen || hoverCardActive || dragging || movingDock || resizingDock || holdOpen || insertIndex >= 0)
   readonly property bool contentShown: shown && !tucked
   readonly property bool hoverCardOpen: contentShown && hoverCardActive
 
   readonly property int gap: Style.spacing.xs
-  readonly property int iconSize: Math.round((dock ? dock.configuredIconSize : 36) * Style.fontScale)
+  readonly property int iconSize: Math.round((dock ? dock.effectiveIconSize : 36) * Style.fontScale)
   readonly property int iconInset: Math.max(Style.spacing.md, Math.round(iconSize * 0.30))
   readonly property int slotSize: iconSize + iconInset * 2
   readonly property int shelfInset: Style.spacing.xxs
@@ -108,7 +108,7 @@ PanelWindow {
 
   function slotScale(slotIdx, isLifted) {
     if (isLifted) return 1.18
-    if (window.dragging || window.hoverStale) return 1.0
+    if (window.dragging || window.resizingDock || window.hoverStale) return 1.0
     var mode = window.dock ? window.dock.magnification : "subtle"
     if (mode === "off") return 1.0
     if (window.hoveredSlotIndex === -1) return 1.0
@@ -150,6 +150,7 @@ PanelWindow {
   property point dropPoint
   property int insertIndex: -1
   property bool movingDock: false
+  property bool resizingDock: false
   property bool holdOpen: false
 
   // Hover tooltip & window picker state
@@ -315,12 +316,16 @@ PanelWindow {
 
   onWorkspaceIdChanged: {
     window.revealed = false
+    window.resizingDock = false
+    if (dock) dock.liveIconSize = 0
     window.clearHoverCard()
     window.closeMenu()
     if (dock) dock.readMode(workspaceId)
   }
   onShownChanged: {
     if (shown) return
+    window.resizingDock = false
+    if (dock) dock.liveIconSize = 0
     closeMenu()
     clearHoverCard()
     endMove()
@@ -438,7 +443,7 @@ PanelWindow {
     id: hideTimer
     interval: 180
     onTriggered: {
-      if (!bodyHover.hovered && !edgeHover.hovered && !window.menuOpen && !window.hoverCardOpen && !window.dragging && !window.movingDock && !window.holdOpen) {
+      if (!bodyHover.hovered && !edgeHover.hovered && !window.menuOpen && !window.hoverCardOpen && !window.dragging && !window.movingDock && !window.resizingDock && !window.holdOpen) {
         window.revealed = false
       }
     }
@@ -600,26 +605,109 @@ PanelWindow {
         y: 0
       }
 
-      // macOS-style divider separating pinned Hub apps from unpinned running apps
-      Rectangle {
+      // macOS-style divider separating pinned Hub apps from unpinned running apps.
+      // Dragging the divider inward/outward smoothly resizes the dock (24–72px),
+      // and double-clicking resets it back to the default 36px size.
+      Item {
         id: sectionDivider
         visible: window.separatorIndex > 0
-        readonly property int barLength: Math.round(window.iconSize * 0.65)
-        readonly property real axisPos: window.slotSize + window.separatorIndex * window.slotSize + Math.round((window.separatorExtent - 2) / 2)
+        readonly property real axisPos: window.slotSize + window.separatorIndex * window.slotSize
+        property real pressCoord: 0
+        property int startSize: 36
 
-        x: window.vertical
-          ? window.leftInset + Math.round((window.slotSize - barLength) / 2)
-          : axisPos
-        y: window.vertical
-          ? axisPos
-          : window.topInset + Math.round((window.slotSize - barLength) / 2)
-        width: window.vertical ? barLength : 2
-        height: window.vertical ? 2 : barLength
-        radius: 1
-        color: Util.alpha(Commons.Color.bar.text, 0.30)
+        x: window.vertical ? 0 : axisPos
+        y: window.vertical ? axisPos : 0
+        width: window.vertical ? (window.slotSize + window.gap) : window.separatorExtent
+        height: window.vertical ? window.separatorExtent : (window.slotSize + window.gap)
 
-        Behavior on x { enabled: window.animateShifts; NumberAnimation { duration: Style.duration(150); easing.type: Easing.OutCubic } }
-        Behavior on y { enabled: window.animateShifts; NumberAnimation { duration: Style.duration(150); easing.type: Easing.OutCubic } }
+        Behavior on x { enabled: window.animateShifts && !window.resizingDock; NumberAnimation { duration: Style.duration(150); easing.type: Easing.OutCubic } }
+        Behavior on y { enabled: window.animateShifts && !window.resizingDock; NumberAnimation { duration: Style.duration(150); easing.type: Easing.OutCubic } }
+
+        Rectangle {
+          readonly property int barLength: Math.round(window.iconSize * 0.65)
+          readonly property int barThick: (dividerMouse.containsMouse || window.resizingDock) ? 3 : 2
+
+          x: window.vertical
+            ? window.leftInset + Math.round((window.slotSize - barLength) / 2)
+            : Math.round((parent.width - barThick) / 2)
+          y: window.vertical
+            ? Math.round((parent.height - barThick) / 2)
+            : window.topInset + Math.round((window.slotSize - barLength) / 2)
+          width: window.vertical ? barLength : barThick
+          height: window.vertical ? barThick : barLength
+          radius: barThick / 2
+          color: window.resizingDock
+            ? Commons.Color.accent
+            : dividerMouse.containsMouse
+              ? Util.alpha(Commons.Color.bar.text, 0.65)
+              : Util.alpha(Commons.Color.bar.text, 0.30)
+
+          Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+        }
+
+        MouseArea {
+          id: dividerMouse
+          anchors.fill: parent
+          hoverEnabled: true
+          acceptedButtons: Qt.LeftButton
+          cursorShape: window.vertical ? Qt.SizeHorCursor : Qt.SizeVerCursor
+
+          onEntered: {
+            window.hoveredSlotIndex = -1
+            if (!window.resizingDock) window.scheduleCloseHoverCard()
+          }
+
+          onPressed: function(event) {
+            if (event.button !== Qt.LeftButton || !window.dock) return
+            window.closeMenu()
+            window.clearHoverCard()
+            var pt = sectionDivider.mapToItem(window.contentItem, event.x, event.y)
+            sectionDivider.pressCoord = window.vertical ? pt.x : pt.y
+            sectionDivider.startSize = window.dock.configuredIconSize
+            window.dock.liveIconSize = sectionDivider.startSize
+            window.resizingDock = true
+          }
+
+          onPositionChanged: function(event) {
+            if (!window.resizingDock || !window.dock) return
+            var pt = sectionDivider.mapToItem(window.contentItem, event.x, event.y)
+            var current = window.vertical ? pt.x : pt.y
+            var rawDelta = 0
+            if (window.position === "bottom") rawDelta = sectionDivider.pressCoord - current
+            else if (window.position === "top") rawDelta = current - sectionDivider.pressCoord
+            else if (window.position === "left") rawDelta = current - sectionDivider.pressCoord
+            else rawDelta = sectionDivider.pressCoord - current
+
+            var scaledDelta = rawDelta / Math.max(0.5, Style.fontScale)
+            var nextSize = Math.max(24, Math.min(72, Math.round(sectionDivider.startSize + scaledDelta)))
+            if (window.dock.liveIconSize !== nextSize) window.dock.liveIconSize = nextSize
+          }
+
+          onReleased: function(event) {
+            if (!window.resizingDock || !window.dock) return
+            var finalSize = window.dock.liveIconSize
+            window.resizingDock = false
+            window.dock.liveIconSize = 0
+            if (finalSize >= 24 && finalSize <= 72 && finalSize !== sectionDivider.startSize) {
+              window.dock.setPluginSetting("iconSize", finalSize)
+            }
+            if (window.autohide) hideTimer.restart()
+          }
+
+          onCanceled: {
+            if (!window.resizingDock || !window.dock) return
+            window.resizingDock = false
+            window.dock.liveIconSize = 0
+            if (window.autohide) hideTimer.restart()
+          }
+
+          onDoubleClicked: {
+            if (!window.dock) return
+            window.resizingDock = false
+            window.dock.liveIconSize = 0
+            window.dock.setPluginSetting("iconSize", 36)
+          }
+        }
       }
 
       Repeater {
@@ -1102,6 +1190,31 @@ PanelWindow {
         if (hovered) hoverCloseTimer.stop()
         else hoverCloseTimer.restart()
       }
+    }
+  }
+
+  // Live size badge shown cleanly above/beside the divider while drag-resizing
+  BorderSurface {
+    id: resizeBadge
+    visible: window.contentShown && window.resizingDock && !!window.dock
+    width: resizeBadgeText.implicitWidth + Style.spacing.controlPaddingX * 2 + padding * 2
+    height: resizeBadgeText.implicitHeight + Style.spacing.xxs * 2 + padding * 2
+    x: window.popupX(sectionDivider, resizeBadge)
+    y: window.popupY(sectionDivider, resizeBadge)
+    radius: Style.cornerRadius
+    color: Commons.Color.popups.background
+    borderSpec: Border.surfaceSpec("popups", "border", Commons.Color.popups.border, Style.normalBorderWidth)
+    padding: Style.spacing.xs
+
+    Text {
+      id: resizeBadgeText
+      anchors.centerIn: parent
+      textFormat: Text.PlainText
+      text: window.dock ? (window.dock.effectiveIconSize + " px") : ""
+      color: Commons.Color.popups.text
+      font.family: Style.font.family
+      font.pixelSize: Style.font.bodySmall
+      font.weight: Font.Medium
     }
   }
 
@@ -1783,6 +1896,14 @@ PanelWindow {
             window.closeMenu()
           }
         }
+      }
+
+      PopupMenuRow {
+        readonly property int sz: window.dock ? window.dock.configuredIconSize : 36
+        visible: window.openSubmenu === "size" && sz !== 32 && sz !== 36 && sz !== 44 && sz !== 52
+        text: "Custom (" + sz + "px)"
+        checked: true
+        onTriggered: window.closeMenu()
       }
 
       Repeater {

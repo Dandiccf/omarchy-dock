@@ -105,10 +105,12 @@ Item {
     ])
   }
 
+  property int liveIconSize: 0
   readonly property int configuredIconSize: {
     var s = Number(pluginSettings.iconSize)
     return (isFinite(s) && s >= 24 && s <= 72) ? Math.round(s) : 36
   }
+  readonly property int effectiveIconSize: liveIconSize >= 24 && liveIconSize <= 72 ? liveIconSize : configuredIconSize
   readonly property string magnification: {
     var m = String(pluginSettings.magnification || "subtle").toLowerCase()
     return (m === "off" || m === "subtle" || m === "macos") ? m : "subtle"
