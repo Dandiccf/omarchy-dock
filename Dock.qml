@@ -30,6 +30,7 @@ Item {
   readonly property string stateDir: (Quickshell.env("XDG_STATE_HOME") || (homeDir + "/.local/state")) + "/omarchy/dandiccf.dock"
   readonly property string settingsPath: stateDir + "/settings.json"
   readonly property string renderedIconsDir: stateDir + "/icons"
+  readonly property string opticalCachePath: stateDir + "/optical-scales.json"
   readonly property string userIconsPath: (Quickshell.env("XDG_DATA_HOME") || (homeDir + "/.local/share")) + "/icons/"
   readonly property string notifDir: (Quickshell.env("XDG_STATE_HOME") || (homeDir + "/.local/state")) + "/omarchy/notifications"
   readonly property double startEpochSec: Date.now() / 1000
@@ -102,7 +103,7 @@ Item {
 
   readonly property var defaultPluginSettings: ({
     visibilityOverride: "floating",
-    iconSize: 38,
+    iconSize: 32,
     magnification: "subtle",
     indicatorStyle: "dots",
     showWindowPopover: true,
@@ -150,7 +151,7 @@ Item {
   property real liveIconSize: 0
   readonly property int configuredIconSize: {
     var s = Number(pluginSettings.iconSize)
-    return (isFinite(s) && s >= 24 && s <= 72) ? Math.round(s) : 38
+    return (isFinite(s) && s >= 24 && s <= 72) ? Math.round(s) : 32
   }
   readonly property real effectiveIconSize: liveIconSize >= 24 && liveIconSize <= 72 ? liveIconSize : configuredIconSize
   readonly property string magnification: {
@@ -191,11 +192,12 @@ Item {
       "python3", "-c",
       "import os, json\nhome = os.path.expanduser('~')\nstate_icons = os.path.join(os.environ.get('XDG_STATE_HOME') or os.path.join(home, '.local/state'), 'omarchy/current/icons')\nuser_apps = os.path.join(os.environ.get('XDG_DATA_HOME') or os.path.join(home, '.local/share'), 'icons/hicolor/scalable/apps')\nidx = {}\nfor d in (user_apps, state_icons):\n  if not os.path.isdir(d): continue\n  try:\n    for f in os.listdir(d):\n      p = os.path.join(d, f)\n      if not os.path.isfile(p): continue\n      stem, ext = os.path.splitext(f)\n      if ext.lower() in ('.svg', '.png', '.xpm') and stem:\n        idx[stem] = p\n  except OSError: pass\nprint(json.dumps(idx))"
     ]
-    stdout: StdioCollector {
-      onStreamFinished: {
-        root.localIconIndex = root.parseJsonObject(text)
+      stdout: StdioCollector {
+        onStreamFinished: {
+          root.localIconIndex = root.parseJsonObject(text)
+          root.queueOpticalScaleProbe()
+        }
       }
-    }
     onExited: {
       if (root.iconIndexQueued) {
         root.iconIndexQueued = false
@@ -591,6 +593,7 @@ Item {
       onStreamFinished: {
         root.hasCustomRenderedIcons = text.trim() === "yes"
         root.dockIconsRev++
+        root.queueOpticalScaleProbe()
       }
     }
   }
@@ -598,8 +601,89 @@ Item {
   Connections {
     target: iconRevisionFile
     function onTextChanged() {
+      root.iconOpticalScales = ({})
       root.refreshLocalIconIndex()
       root.renderDockIcons()
+    }
+  }
+
+  // ---- Bi-directional optical icon size normalization (~84% macOS squircle grid) ----
+  property var iconOpticalScales: ({})
+  property bool opticalProbeQueued: false
+
+  function filePathFromUrl(urlStr) {
+    var raw = String(urlStr || "").split("?")[0].trim()
+    if (!raw) return ""
+    if (raw.indexOf("file://") === 0) {
+      try {
+        return decodeURIComponent(raw.slice(7))
+      } catch (e) {
+        return raw.slice(7)
+      }
+    }
+    return raw.charAt(0) === "/" ? raw : ""
+  }
+
+  function opticalScaleFor(urlStr) {
+    var map = root.iconOpticalScales
+    if (!root.opticalNormalize) return 1.0
+    var path = root.filePathFromUrl(urlStr)
+    if (!path) return 1.0
+    var s = map[path]
+    return (typeof s === "number" && isFinite(s) && s >= 0.75 && s <= 1.2) ? s : 1.0
+  }
+
+  function queueOpticalScaleProbe() {
+    if (!root.opticalNormalize) return
+    opticalProbeTimer.restart()
+  }
+
+  Timer {
+    id: opticalProbeTimer
+    interval: 35
+    onTriggered: root.runOpticalScaleProbe()
+  }
+
+  function runOpticalScaleProbe() {
+    if (!root.opticalNormalize) return
+    if (opticalScaleProc.running) {
+      root.opticalProbeQueued = true
+      return
+    }
+    var seen = ({})
+    var missing = []
+    function consider(urlStr) {
+      var p = root.filePathFromUrl(urlStr)
+      if (!p || seen[p] || root.iconOpticalScales[p] !== undefined) return
+      seen[p] = true
+      missing.push(p)
+    }
+    for (var i = 0; i < root.items.length; i++) {
+      consider(root.iconFor(root.items[i]))
+    }
+    consider(root.downloadsIconSource)
+    consider(root.trashIconSource)
+    if (missing.length === 0) return
+    opticalScaleProc.command = ["python3", root.pluginDir + "/icons/optical-scales.py", root.opticalCachePath].concat(missing)
+    opticalScaleProc.running = true
+  }
+
+  Process {
+    id: opticalScaleProc
+    stdout: StdioCollector {
+      onStreamFinished: {
+        var measured = root.parseJsonObject(text)
+        var keys = Object.keys(measured)
+        if (keys.length > 0) {
+          root.iconOpticalScales = Object.assign({}, root.iconOpticalScales, measured)
+        }
+      }
+    }
+    onExited: {
+      if (root.opticalProbeQueued) {
+        root.opticalProbeQueued = false
+        opticalProbeTimer.restart()
+      }
     }
   }
 
@@ -790,7 +874,12 @@ Item {
   property alias itemModel: itemModel
   ListModel { id: itemModel }
 
-  onItemsChanged: syncItemModel()
+  onItemsChanged: {
+    syncItemModel()
+    queueOpticalScaleProbe()
+  }
+  onOpticalNormalizeChanged: if (opticalNormalize) queueOpticalScaleProbe()
+  onTrashCountChanged: queueOpticalScaleProbe()
 
   function shownKeys() {
     return root.items.map(function(item) { return item.key })

@@ -1,0 +1,196 @@
+#!/usr/bin/env python3
+"""Measure alpha bounding boxes of dock icons and compute macOS-grid optical scale factors.
+
+Cache is stored outside the plugin directory under ~/.local/state/omarchy/dandiccf.dock/
+so runtime cache updates never trigger Omarchy's plugin directory watcher.
+"""
+import json
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+import zlib
+
+
+def png_bbox(raw):
+    if len(raw) < 24 or raw[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    pos = 8
+    idat = bytearray()
+    w = h = bd = ct = ilace = 0
+    has_trns = False
+    while pos + 8 <= len(raw):
+        length, ctype = struct.unpack(">I4s", raw[pos : pos + 8])
+        data = raw[pos + 8 : pos + 8 + length]
+        pos += 12 + length
+        if ctype == b"IHDR" and len(data) >= 13:
+            w, h, bd, ct, _, _, ilace = struct.unpack(">IIBBBBB", data[:13])
+        elif ctype == b"tRNS":
+            has_trns = True
+        elif ctype == b"IDAT":
+            idat.extend(data)
+    if w <= 0 or h <= 0 or ilace != 0:
+        return None
+    if ct in (0, 2) and not has_trns:
+        return (1.0, 1.0)
+    if ct not in (4, 6) or bd not in (8, 16):
+        return None
+
+    channels = 4 if ct == 6 else 2
+    sample_bytes = bd // 8
+    bpp = channels * sample_bytes
+    alpha_off = bpp - sample_bytes
+    stride = w * bpp
+    dec = zlib.decompress(bytes(idat))
+    if len(dec) < h * (stride + 1):
+        return None
+
+    p = 0
+    prev = bytearray(stride)
+    minx, miny, maxx, maxy = w, h, -1, -1
+    for y in range(h):
+        ft = dec[p]
+        p += 1
+        cur = bytearray(dec[p : p + stride])
+        p += stride
+        if ft == 1:
+            for i in range(bpp, stride):
+                cur[i] = (cur[i] + cur[i - bpp]) & 0xFF
+        elif ft == 2:
+            for i in range(stride):
+                cur[i] = (cur[i] + prev[i]) & 0xFF
+        elif ft == 3:
+            for i in range(stride):
+                a = cur[i - bpp] if i >= bpp else 0
+                cur[i] = (cur[i] + ((a + prev[i]) >> 1)) & 0xFF
+        elif ft == 4:
+            for i in range(stride):
+                a = cur[i - bpp] if i >= bpp else 0
+                b = prev[i]
+                c = prev[i - bpp] if i >= bpp else 0
+                q = a + b - c
+                pa, pb, pc = abs(q - a), abs(q - b), abs(q - c)
+                pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                cur[i] = (cur[i] + pr) & 0xFF
+        prev = cur
+        for x in range(w):
+            if cur[x * bpp + alpha_off] > 16:
+                if x < minx:
+                    minx = x
+                if x > maxx:
+                    maxx = x
+                if y < miny:
+                    miny = y
+                if y > maxy:
+                    maxy = y
+
+    if maxx < minx or maxy < miny:
+        return None
+    return ((maxx - minx + 1) / w, (maxy - miny + 1) / h)
+
+
+def compute_scale(path):
+    low = path.lower()
+    raw = None
+    if low.endswith(".svg"):
+        try:
+            raw = subprocess.check_output(
+                ["rsvg-convert", "-w", "64", "-h", "64", path],
+                stderr=subprocess.DEVNULL,
+                timeout=2,
+            )
+        except Exception:
+            return 1.0
+    elif low.endswith(".png"):
+        with open(path, "rb") as f:
+            raw = f.read()
+    else:
+        return 1.0
+
+    bb = png_bbox(raw)
+    if not bb:
+        return 1.0
+
+    wf, hf = bb
+    max_dim = max(wf, hf)
+    if max_dim <= 0.05:
+        return 1.0
+
+    # Target ~84% visual squircle grid (Apple macOS / Fedora GNOME standard):
+    # - Tames oversized 100% full-bleed third-party PNGs down to ~0.84x
+    # - Gently lifts compact Omarchy/document glyphs up to 1.08x without shrinking
+    #   dark-card Omarchy terminal/agent icons below 1.0x.
+    eq = 0.65 * max_dim + 0.35 * ((wf * hf) ** 0.5)
+    is_omarchy = "/.local/state/omarchy/" in path
+    min_sc = 1.0 if is_omarchy else 0.83
+    sc = max(min_sc, min(1.08, 0.84 / eq))
+    if max_dim * sc > 0.92:
+        sc = max(min_sc if max_dim <= 0.92 else 0.83, 0.92 / max_dim)
+    return round(sc, 3)
+
+
+def main():
+    if len(sys.argv) < 2:
+        print("{}")
+        return
+
+    cache_path = sys.argv[1]
+    targets = sys.argv[2:]
+    cache = {}
+    try:
+        if os.path.isfile(cache_path):
+            with open(cache_path, "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+                if isinstance(loaded, dict):
+                    cache = loaded
+    except Exception:
+        cache = {}
+
+    dirty = False
+    result = {}
+    for path in targets:
+        if not path or not os.path.isfile(path):
+            continue
+        try:
+            st = os.stat(path)
+            mtime = st.st_mtime_ns
+            size = st.st_size
+        except OSError:
+            continue
+
+        entry = cache.get(path)
+        if (
+            isinstance(entry, dict)
+            and entry.get("mtime") == mtime
+            and entry.get("size") == size
+            and isinstance(entry.get("scale"), (int, float))
+        ):
+            result[path] = float(entry["scale"])
+            continue
+
+        try:
+            sc = compute_scale(path)
+        except Exception:
+            sc = 1.0
+        cache[path] = {"mtime": mtime, "size": size, "scale": sc}
+        result[path] = sc
+        dirty = True
+
+    if dirty:
+        try:
+            parent = os.path.dirname(cache_path)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            fd, tmp = tempfile.mkstemp(prefix=".optscale-", dir=parent or None)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(cache, f)
+            os.replace(tmp, cache_path)
+        except Exception:
+            pass
+
+    print(json.dumps(result))
+
+
+if __name__ == "__main__":
+    main()

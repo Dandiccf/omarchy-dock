@@ -140,20 +140,20 @@ PanelWindow {
   readonly property bool hoverCardOpen: contentShown && hoverCardActive
 
   readonly property int gap: Style.spacing.xs
-  readonly property real iconSize: (dock ? dock.effectiveIconSize : 38) * Style.fontScale
+  readonly property real iconSize: (dock ? dock.effectiveIconSize : 32) * Style.fontScale
   readonly property int shelfInset: Math.max(1, Math.round(2 * Style.fontScale))
-  readonly property real highlightPad: Math.max(2, Math.round(iconSize * 0.06))
-  readonly property int inwardShelfClear: Math.max(2, Math.round(2 * Style.fontScale))
-  readonly property int edgeDotReserve: Math.max(6, Math.round(iconSize * 0.17))
-  // Cross-axis thickness (perpendicular to screen edge): slim macOS/GNOME shelf
-  // ratio (~76-82% icon-to-shelf height) while keeping highlight & dots inside.
+  readonly property real highlightPad: Math.max(3, Math.round(iconSize * 0.10))
+  readonly property int inwardShelfClear: Math.max(3, Math.round(iconSize * 0.10))
+  readonly property int edgeDotReserve: Math.max(6, Math.round(iconSize * 0.19))
+  // Cross-axis thickness (perpendicular to screen edge): balanced macOS Sequoia /
+  // Fedora GNOME ratio (~68% nominal, ~58% normalized visual artwork-to-shelf height)
+  // with symmetric breathing room around icons, active highlight tile, badges, and dots.
   readonly property real slotDepth: iconSize + (shelfInset + highlightPad) * 2 + inwardShelfClear + edgeDotReserve
-  // Along-axis pitch (icon center to icon center): tight macOS/GNOME rhythm
-  // (~22% gap between icons instead of square slotDepth padding).
+  // Along-axis pitch (icon center to icon center): crisp macOS/GNOME inter-icon rhythm.
   readonly property real iconGap: Math.max(6, Math.round(iconSize * 0.22))
   readonly property real slotSpan: iconSize + iconGap
   readonly property int maxIconSize: Math.ceil(72 * Style.fontScale)
-  readonly property int maxSlotDepth: maxIconSize + (shelfInset + Math.ceil(maxIconSize * 0.06)) * 2 + inwardShelfClear + Math.ceil(maxIconSize * 0.17)
+  readonly property int maxSlotDepth: maxIconSize + (shelfInset + Math.ceil(maxIconSize * 0.10)) * 2 + Math.ceil(maxIconSize * 0.10) + Math.ceil(maxIconSize * 0.19)
   readonly property int leftInset: position === "left" ? gap : 0
   readonly property int topInset: position === "top" ? gap : 0
   readonly property real iconX: window.vertical
@@ -164,9 +164,9 @@ PanelWindow {
     : (topInset + (position === "top" ? (shelfInset + edgeDotReserve + highlightPad) : (shelfInset + inwardShelfClear + highlightPad)))
 
   readonly property int separatorIndex: dock ? dock.separatorIndex : -1
-  readonly property int separatorExtent: separatorIndex > 0 ? Math.max(10, Math.round(iconSize * 0.30)) : 0
+  readonly property int separatorExtent: separatorIndex > 0 ? Math.max(14, Math.round(iconSize * 0.44)) : 0
   readonly property bool stacksShown: !!dock && dock.showStacks
-  readonly property int stackDividerExtent: stacksShown ? Math.max(10, Math.round(iconSize * 0.30)) : 0
+  readonly property int stackDividerExtent: stacksShown ? Math.max(14, Math.round(iconSize * 0.44)) : 0
   readonly property int appCount: dock ? dock.items.length : 0
   readonly property real pulseOpacity: 0.7
 
@@ -615,7 +615,7 @@ PanelWindow {
   // Glassy shelf behind icons, indicators, dividers, and stacks
   Rectangle {
     readonly property int inset: window.shelfInset
-    readonly property int past: Math.max(Style.spacing.xs, Math.round(window.iconGap * 0.5))
+    readonly property int past: Math.max(4, Math.round(window.iconSize * 0.14))
 
     id: shelf
 
@@ -639,7 +639,7 @@ PanelWindow {
     color: Util.alpha(Commons.Color.background, 0.42)
     border.width: Style.normalBorderWidth
     border.color: Util.alpha(Commons.Color.popups.border, 0.35)
-    radius: Math.round((window.slotDepth - inset * 2) * 0.26)
+    radius: Math.round((window.slotDepth - inset * 2) * 0.28)
     x: window.vertical ? body.x + window.leftInset + inset : body.x - past
     y: window.vertical ? body.y - past : body.y + window.topInset + inset
     width: window.vertical ? window.slotDepth - inset * 2 : body.width + past * 2
@@ -864,9 +864,9 @@ PanelWindow {
   component DockDivider: Item {
     id: divider
     property real axisPos: 0
-    property int extent: Style.space(12)
+    property int extent: Style.space(14)
     property real pressCoord: 0
-    property int startSize: 38
+    property int startSize: 32
 
     x: window.vertical ? 0 : axisPos
     y: window.vertical ? axisPos : 0
@@ -967,7 +967,7 @@ PanelWindow {
         window.resizingDock = false
         window.resizingDivider = null
         window.dock.liveIconSize = 0
-        window.dock.setPluginSetting("iconSize", 38)
+        window.dock.setPluginSetting("iconSize", 32)
       }
     }
   }
@@ -1319,13 +1319,13 @@ PanelWindow {
       Rectangle {
         visible: appSlot.badgeCount > 0 && !(appSlot.lifted && window.dragUnpinReady)
         readonly property string badgeText: appSlot.badgeCount > 99 ? "99+" : String(appSlot.badgeCount)
-        readonly property int h: Math.max(15, Math.round(16 * Style.fontScale))
+        readonly property int h: Math.max(13, Math.min(20, Math.round(window.iconSize * 0.44)))
         anchors.top: parent.top
-        anchors.topMargin: -Math.round(h * 0.22)
+        anchors.topMargin: -Math.round(h * 0.12)
         anchors.right: parent.right
-        anchors.rightMargin: -Math.round(h * 0.22)
+        anchors.rightMargin: -Math.round(h * 0.12)
         height: h
-        width: Math.max(h, badgeLabel.implicitWidth + Math.round(h * 0.55))
+        width: Math.max(h, badgeLabel.implicitWidth + Math.round(h * 0.52))
         radius: h / 2
         color: Commons.Color.urgent
         border.width: 1.5
@@ -1338,7 +1338,7 @@ PanelWindow {
           text: parent.badgeText
           color: "#ffffff"
           font.family: Style.font.family
-          font.pixelSize: Math.max(9, Math.round(10 * Style.fontScale))
+          font.pixelSize: Math.max(8, Math.round(parent.h * 0.64))
           font.weight: Font.Bold
         }
       }
@@ -1349,10 +1349,10 @@ PanelWindow {
       id: indicatorWrap
       visible: (appSlot.dotCount > 0 || appSlot.onlyOtherWorkspace || appSlot.launching) && !appSlot.lifted
       readonly property bool dashes: appSlot.indStyle === "dashes"
-      readonly property int dotThick: dashes ? 3 : (window.iconSize < 30 ? 3 : 4)
+      readonly property int dotThick: dashes ? 3 : (window.iconSize < 36 ? 3 : 4)
       readonly property int dotLong: dashes ? (appSlot.dotCount === 1 ? 10 : appSlot.dotCount === 2 ? 7 : 5) : dotThick
       readonly property int dotGap: dashes ? 2 : 3
-      readonly property int edgeOffset: window.shelfInset + Math.max(2, Math.round((window.edgeDotReserve - dotThick) / 2))
+      readonly property real edgeOffset: window.shelfInset + Math.max(1.5, (window.edgeDotReserve - dotThick) / 2)
 
       width: window.vertical ? dotThick : window.slotSpan
       height: window.vertical ? window.slotSpan : dotThick
@@ -1475,12 +1475,10 @@ PanelWindow {
     id: appIcon
 
     property url source
-    // Omarchy's Papercraft/Arcade SVGs (in ~/.local/state/omarchy/...) leave
-    // ~15-22% transparent padding inside their 512x512 canvas, whereas standard
-    // third-party app squircles fill ~90%+. Scaling themed SVGs by 1.13x brings
-    // them to uniform macOS/GNOME visual weight without clipping.
-    readonly property bool isOmarchyThemedIcon: String(appIcon.source).indexOf("/.local/state/omarchy/") >= 0
-    readonly property real opticalScale: (isOmarchyThemedIcon && window.dock && window.dock.opticalNormalize) ? 1.13 : 1.0
+    // Bi-directional optical scale normalization (~84% macOS squircle grid):
+    // shrinks 100% full-bleed third-party PNGs (e.g. TradingView/Chrome) and gently
+    // lifts compact glyphs so every icon carries uniform visual weight & margin.
+    readonly property real opticalScale: window.dock ? window.dock.opticalScaleFor(appIcon.source) : 1.0
 
     function reveal() {
       if (current.status !== Image.Loading && previous.source.toString() !== "") fadeIn.restart()
@@ -2769,7 +2767,7 @@ PanelWindow {
       }
 
       Repeater {
-        model: [[32, window.tr("compactSize")], [38, window.tr("defaultSize")], [44, window.tr("largeSize")], [52, window.tr("extraLargeSize")]]
+        model: [[28, window.tr("compactSize")], [32, window.tr("defaultSize")], [38, window.tr("mediumSize")], [46, window.tr("largeSize")]]
 
         delegate: PopupMenuRow {
           required property var modelData
@@ -2784,8 +2782,8 @@ PanelWindow {
       }
 
       PopupMenuRow {
-        readonly property int sz: window.dock ? window.dock.configuredIconSize : 38
-        visible: window.openSubmenu === "size" && sz !== 32 && sz !== 38 && sz !== 44 && sz !== 52
+        readonly property int sz: window.dock ? window.dock.configuredIconSize : 32
+        visible: window.openSubmenu === "size" && sz !== 28 && sz !== 32 && sz !== 38 && sz !== 46
         text: window.tr("customSize", sz)
         checked: true
         onTriggered: window.closeMenu()
