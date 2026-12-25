@@ -8,9 +8,10 @@
     </linearGradient>
   </defs>
   <g transform="translate(256 256) scale(1.2) translate(-256 -258)">
-    <!-- Back well of the inbox tray -->
+    <!-- Back well of the inbox tray (vivid mark shaded slightly, like Chromium/Folio) -->
     <rect x="88" y="182" width="336" height="232" rx="22" fill="{{ icon_shadow }}" transform="translate(0 8)"/>
-    <rect x="88" y="182" width="336" height="232" rx="22" fill="{{ icon_body }}" stroke="{{ icon_edge }}" stroke-width="3"/>
+    <rect x="88" y="182" width="336" height="232" rx="22" fill="{{ icon_mark }}"/>
+    <rect x="88" y="182" width="336" height="232" rx="22" fill="{{ icon_shadow }}" opacity=".28"/>
 
     <!-- Pale sheet inside the tray -->
     <rect x="124" y="152" width="264" height="196" rx="16" fill="{{ icon_shadow }}" transform="translate(0 6)"/>
