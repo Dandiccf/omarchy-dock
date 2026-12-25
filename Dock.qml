@@ -447,14 +447,18 @@ Item {
   }
 
   function openDownload(path) {
-    if (path) Util.execArgv(["xdg-open", String(path)])
+    if (!path) return
+    root.holdNoWarp(1800)
+    Util.execArgv(["xdg-open", String(path)])
   }
 
   function openDownloadsFolder() {
+    root.holdNoWarp(1800)
     Util.execArgv(["xdg-open", root.homeDir + "/Downloads"])
   }
 
   function openTrash() {
+    root.holdNoWarp(1800)
     Util.execArgv(["gio", "open", "trash:///"])
   }
 
@@ -638,7 +642,14 @@ Item {
       if (windows > launch.windows || now - launch.at > root.launchTimeout) changed = true
       else next[key] = launch
     }
-    if (changed) root.launches = next
+    if (changed) {
+      root.launches = next
+      if (Object.keys(next).length === 0 && root.noWarpHeld) {
+        // Keep no_warps briefly past window map so late focus events don't warp.
+        noWarpReleaseTimer.interval = 350
+        noWarpReleaseTimer.restart()
+      }
+    }
   }
 
   Timer {
@@ -680,6 +691,7 @@ Item {
 
   function runAction(action) {
     if (!action) return
+    root.holdNoWarp(2500)
     try {
       action.execute()
     } catch (e) {
@@ -718,7 +730,9 @@ Item {
   }
 
   function launchEntry(entry) {
-    if (entry && root.appLibrary) root.appLibrary.launch(entry.id, entry.name)
+    if (!entry || !root.appLibrary) return
+    root.holdNoWarp(root.launchTimeout)
+    root.appLibrary.launch(entry.id, entry.name)
   }
 
   function activate(item) {
@@ -757,6 +771,51 @@ Item {
     if (index >= 0) root.bringForward(item.windows[index])
   }
 
+  // Temporarily suppresses Hyprland cursor warping while the dock launches or
+  // focuses windows, so clicking an icon in the dock leaves the mouse pointer
+  // right where the user clicked instead of jumping into the window.
+  property bool noWarpHeld: false
+
+  function holdNoWarp(durationMs) {
+    if (!root.noWarpHeld) {
+      root.noWarpHeld = true
+      Hyprland.dispatch(`function()
+        if _G._omarchy_dock_prev_no_warps == nil then
+          _G._omarchy_dock_prev_no_warps = hl.get_config("cursor.no_warps")
+        end
+        hl.config({ cursor = { no_warps = true } })
+      end`)
+    }
+    noWarpReleaseTimer.interval = Math.max(300, Number(durationMs) || 2000)
+    noWarpReleaseTimer.restart()
+  }
+
+  function releaseNoWarp() {
+    noWarpReleaseTimer.stop()
+    root.noWarpHeld = false
+    Hyprland.dispatch(`function()
+      if _G._omarchy_dock_prev_no_warps ~= nil then
+        local prev = _G._omarchy_dock_prev_no_warps
+        _G._omarchy_dock_prev_no_warps = nil
+        hl.config({ cursor = { no_warps = prev } })
+      end
+    end`)
+  }
+
+  Timer {
+    id: noWarpReleaseTimer
+    interval: 1500
+    repeat: false
+    onTriggered: {
+      if (Object.keys(root.launches).length > 0) {
+        noWarpReleaseTimer.interval = 500
+        noWarpReleaseTimer.restart()
+        return
+      }
+      root.releaseNoWarp()
+    }
+  }
+
   property var pendingNoAnimUnsets: []
 
   function scheduleNoAnimUnset(address) {
@@ -773,7 +832,10 @@ Item {
       Hyprland.dispatch("hl.dsp.window.set_prop({ prop = \"no_anim\", value = \"unset\", window = \"address:" + addresses[i] + "\" })")
   }
 
-  Component.onDestruction: flushNoAnimUnsets()
+  Component.onDestruction: {
+    flushNoAnimUnsets()
+    releaseNoWarp()
+  }
 
   Timer {
     id: noAnimUnsetTimer
@@ -794,25 +856,38 @@ Item {
     root.clearUrgentAddress(window.address)
     var address = normalizedAddress(window)
     if (!address) {
-      if (window.toplevel) window.toplevel.activate()
+      if (window.toplevel) {
+        root.holdNoWarp(350)
+        window.toplevel.activate()
+      }
       return
     }
-    var target = "window = \"address:" + address + "\""
+    var restoreWorkspace = -1
     if (window.minimized) {
       var monitor = Hyprland.focusedMonitor
-      var workspace = monitor && monitor.activeWorkspace ? monitor.activeWorkspace.id : -1
-      if (!(workspace >= 1)) return
-      Hyprland.dispatch("hl.dsp.window.set_prop({ prop = \"no_anim\", value = \"1\", " + target + " })")
-      Hyprland.dispatch("hl.dsp.window.move({ workspace = \"" + workspace + "\", " + target + " })")
-      scheduleNoAnimUnset(address)
+      restoreWorkspace = monitor && monitor.activeWorkspace ? monitor.activeWorkspace.id : -1
+      if (!(restoreWorkspace >= 1)) return
     }
-    Hyprland.dispatch("hl.dsp.focus({ " + target + " })")
     Hyprland.dispatch(`function()
-      local window = hl.get_window("address:${address}")
-      if window and window.floating then
-        hl.dispatch(hl.dsp.window.alter_zorder({ mode = "top", window = window }))
-      end
+      local prev_nw = hl.get_config("cursor.no_warps")
+      local prev_ws = hl.get_config("cursor.warp_on_change_workspace")
+      hl.config({ cursor = { no_warps = true, warp_on_change_workspace = 0 } })
+      local ok, err = pcall(function()
+        local target = "address:${address}"
+        if ${restoreWorkspace >= 1 ? "true" : "false"} then
+          hl.dispatch(hl.dsp.window.set_prop({ prop = "no_anim", value = "1", window = target }))
+          hl.dispatch(hl.dsp.window.move({ workspace = "${restoreWorkspace}", window = target }))
+        end
+        hl.dispatch(hl.dsp.focus({ window = target }))
+        local w = hl.get_window(target)
+        if w and w.floating then
+          hl.dispatch(hl.dsp.window.alter_zorder({ mode = "top", window = w }))
+        end
+      end)
+      hl.config({ cursor = { no_warps = prev_nw, warp_on_change_workspace = prev_ws } })
+      if not ok then error(err) end
     end`)
+    if (restoreWorkspace >= 1) scheduleNoAnimUnset(address)
   }
 
   function minimizeWindow(window) {
@@ -943,6 +1018,7 @@ Item {
   }
 
   Component.onCompleted: {
+    releaseNoWarp()
     refresh()
     syncItemModel()
     refreshStacks()
