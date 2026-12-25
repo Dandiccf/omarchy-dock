@@ -43,7 +43,7 @@ Item {
 
   WatchedFile {
     id: iconRevisionFile
-    path: root.userIconsPath + "icons.revision"
+    path: root.homeDir + "/.local/state/omarchy/current/icons.revision"
   }
 
   WatchedFile {
@@ -518,6 +518,56 @@ Item {
     }
     if (count === 0 && isUrgent(item)) return 1
     return count
+  }
+
+  // ---- Theme-adaptive custom SVG icons for Downloads & Trash ----
+  property int dockIconsRev: 0
+  property bool hasCustomRenderedIcons: false
+
+  function renderDockIcons() {
+    if (!dockIconsRenderProc.running) dockIconsRenderProc.running = true
+  }
+
+  Process {
+    id: dockIconsRenderProc
+    command: [root.pluginDir + "/icons/render-icons.sh"]
+    onExited: function(code) {
+      checkRenderedIconsProc.running = true
+    }
+  }
+
+  Process {
+    id: checkRenderedIconsProc
+    command: ["sh", "-c", "[ -f \"$1/.rendered-icons/downloads.svg\" ] && echo yes || echo no", "--", root.pluginDir]
+    stdout: StdioCollector {
+      onStreamFinished: {
+        root.hasCustomRenderedIcons = text.trim() === "yes"
+        root.dockIconsRev++
+      }
+    }
+  }
+
+  Connections {
+    target: iconRevisionFile
+    function onTextChanged() { root.renderDockIcons() }
+  }
+
+  readonly property string downloadsIconSource: {
+    var _rev = root.dockIconsRev
+    if (root.hasCustomRenderedIcons) {
+      return Util.fileUrl(root.pluginDir + "/.rendered-icons/downloads.svg") + "?rev=" + _rev
+    }
+    return root.iconByName(["folder-download", "folder-downloads", "folder"])
+  }
+
+  readonly property string trashIconSource: {
+    var _rev = root.dockIconsRev
+    var full = root.trashCount > 0
+    if (root.hasCustomRenderedIcons) {
+      var file = full ? "trash-full.svg" : "trash-empty.svg"
+      return Util.fileUrl(root.pluginDir + "/.rendered-icons/" + file) + "?rev=" + _rev
+    }
+    return root.iconByName(full ? ["user-trash-full", "user-trash"] : ["user-trash"])
   }
 
   // ---- Downloads stack & Trash monitoring ----
@@ -1110,6 +1160,7 @@ Item {
   Component.onCompleted: {
     releaseNoWarp()
     desktopEntryScanProc.running = true
+    renderDockIcons()
     refresh()
     syncItemModel()
     refreshStacks()

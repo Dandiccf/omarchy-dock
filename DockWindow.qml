@@ -785,7 +785,7 @@ PanelWindow {
           y: window.iconY
           width: window.iconSize
           height: window.iconSize
-          source: window.dock ? window.dock.iconByName(["folder-download", "folder-downloads", "folder"]) : ""
+          source: window.dock ? window.dock.downloadsIconSource : ""
           scale: window.slotScale(window.appCount, false)
           transformOrigin: window.popOrigin
           Behavior on scale { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
@@ -824,9 +824,7 @@ PanelWindow {
           y: window.iconY
           width: window.iconSize
           height: window.iconSize
-          source: window.dock
-            ? window.dock.iconByName(window.dock.trashCount > 0 ? ["user-trash-full", "user-trash"] : ["user-trash"])
-            : ""
+          source: window.dock ? window.dock.trashIconSource : ""
           scale: window.slotScale(window.appCount + 1, false)
           transformOrigin: window.popOrigin
           Behavior on scale { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
