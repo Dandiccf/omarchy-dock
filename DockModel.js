@@ -1,5 +1,6 @@
 // The dock's state that does not need Quickshell: where it sits, which apps it
-// shows, and which window a click brings forward.
+// shows, how pinned vs. unpinned running apps are separated, and which window a
+// click or scroll brings forward.
 
 var POSITIONS = ["top", "bottom", "left", "right"]
 
@@ -8,10 +9,10 @@ function normalizePosition(value) {
   return POSITIONS.indexOf(position) >= 0 ? position : "bottom"
 }
 
-// When the dock is out: always, until the workspace has a window, only while
-// the pointer is at its edge, or never. A config from before this setting said
-// autohide instead, which hid it always.
-var VISIBILITIES = ["always", "first-app", "hidden", "off"]
+// When the dock is out: always, floating (always on floating workspaces,
+// auto-hidden on tiled/scrolling), until the workspace has a window
+// (first-app), only while the pointer is at its edge (hidden), or never (off).
+var VISIBILITIES = ["always", "floating", "first-app", "hidden", "off"]
 
 function normalizeVisibility(value, autohide) {
   var visibility = String(value || "").trim().toLowerCase()
@@ -179,13 +180,9 @@ function buildItems(pinned, windows) {
   return items
 }
 
-// Puts the items in the dock's own order, which the dock keeps for the
-// session: an app keeps its slot while it stays in the dock, and an app that
-// joins goes at the end. Items the order does not know yet follow in the order
-// buildItems gave them.
-function orderItems(items, order) {
+function orderSubset(subset, order) {
   var byKey = {}
-  for (var i = 0; i < (items || []).length; i++) byKey[items[i].key] = items[i]
+  for (var i = 0; i < subset.length; i++) byKey[subset[i].key] = subset[i]
   var result = []
   var placed = {}
   for (var j = 0; j < (order || []).length; j++) {
@@ -195,17 +192,50 @@ function orderItems(items, order) {
       placed[key] = true
     }
   }
-  for (var k = 0; k < (items || []).length; k++) {
-    if (!placed[items[k].key]) result.push(items[k])
+  for (var k = 0; k < subset.length; k++) {
+    if (!placed[subset[k].key]) result.push(subset[k])
   }
   return result
+}
+
+// Keeps pinned apps (the Hub) strictly before unpinned running apps (macOS
+// style), while preserving the session order inside each section so slots stay
+// stable as windows open and close.
+function orderItems(items, order) {
+  var pinned = []
+  var unpinned = []
+  for (var i = 0; i < (items || []).length; i++) {
+    if (items[i].pinned) pinned.push(items[i])
+    else unpinned.push(items[i])
+  }
+  return orderSubset(pinned, order).concat(orderSubset(unpinned, order))
+}
+
+// Index of the first unpinned running app when both pinned and unpinned
+// sections are non-empty, or -1 if no visual separator is needed.
+function separatorIndex(items) {
+  var pinnedCount = 0
+  var unpinnedCount = 0
+  for (var i = 0; i < (items || []).length; i++) {
+    if (items[i].pinned) pinnedCount++
+    else unpinnedCount++
+  }
+  return (pinnedCount > 0 && unpinnedCount > 0) ? pinnedCount : -1
+}
+
+function pinnedCount(items) {
+  var count = 0
+  for (var i = 0; i < (items || []).length; i++) {
+    if (items[i].pinned) count++
+  }
+  return count
 }
 
 // Whether the session order still shows the pins in the order they are saved
 // in. Pins set from outside the dock, such as a reset to the defaults, can
 // disagree with it.
 function orderKeepsPins(order, pins) {
-  var items = (pins || []).map(function(key) { return { key: key } })
+  var items = (pins || []).map(function(key) { return { key: key, pinned: true } })
   var shown = orderItems(items, order)
   for (var i = 0; i < shown.length; i++) {
     if (shown[i].key !== pins[i]) return false
@@ -244,9 +274,10 @@ function pinsInOrder(order, pinned, allPinned) {
 // and only then those on other workspaces. Clicking again while one of them
 // is focused moves on to the next in that order. Windows are
 // { workspaceId, minimized, activated }.
-function pickWindow(windows, workspaceId) {
+function pickWindow(windows, workspaceId, step) {
   var list = windows || []
   if (list.length === 0) return -1
+  var delta = step === -1 ? -1 : 1
 
   function rank(window) {
     if (window.minimized) return 1
@@ -257,11 +288,10 @@ function pickWindow(windows, workspaceId) {
   order.sort(function(a, b) { return rank(list[a]) - rank(list[b]) || a - b })
 
   for (var i = 0; i < order.length; i++) {
-    if (list[order[i]].activated) return order[(i + 1) % order.length]
+    if (list[order[i]].activated) return order[(i + delta + order.length) % order.length]
   }
-  return order[0]
+  return delta < 0 ? order[order.length - 1] : order[0]
 }
-
 
 // The window a click on the app brings forward, or -1 to launch it instead.
 // The mode is the app's X-Omarchy-Dock-Click: "new" launches, since each
@@ -271,14 +301,26 @@ function pickWindow(windows, workspaceId) {
 // the only way back to it. Any other mode picks among all the app's windows.
 function pickClickWindow(mode, windows, workspaceId) {
   var list = windows || []
-  if (mode !== "new" && mode !== "workspace") return pickWindow(list, workspaceId)
+  if (mode !== "new" && mode !== "workspace") return pickWindow(list, workspaceId, 1)
 
   var candidates = []
   for (var i = 0; i < list.length; i++) {
     if (list[i].minimized || (mode === "workspace" && list[i].workspaceId === workspaceId)) candidates.push(i)
   }
-  var picked = pickWindow(candidates.map(function(index) { return list[index] }), workspaceId)
+  var picked = pickWindow(candidates.map(function(index) { return list[index] }), workspaceId, 1)
   return picked < 0 ? -1 : candidates[picked]
+}
+
+// Human-readable fallback label when an unclaimed app has no desktop entry.
+function fallbackName(key) {
+  var s = String(key || "").trim()
+  if (!s) return "App"
+  if (s.indexOf("org.omarchy.") === 0) s = s.slice("org.omarchy.".length)
+  var dot = s.lastIndexOf(".")
+  if (dot >= 0 && dot < s.length - 1) s = s.slice(dot + 1)
+  s = s.replace(/[-_]+/g, " ").trim()
+  if (!s) return String(key)
+  return s.charAt(0).toUpperCase() + s.slice(1)
 }
 
 if (typeof module !== "undefined") {
@@ -297,11 +339,14 @@ if (typeof module !== "undefined") {
     standInKey: standInKey,
     buildItems: buildItems,
     orderItems: orderItems,
+    separatorIndex: separatorIndex,
+    pinnedCount: pinnedCount,
     orderKeepsPins: orderKeepsPins,
     orderWithKeyAt: orderWithKeyAt,
     dropIndex: dropIndex,
     pinsInOrder: pinsInOrder,
     pickWindow: pickWindow,
-    pickClickWindow: pickClickWindow
+    pickClickWindow: pickClickWindow,
+    fallbackName: fallbackName
   }
 }

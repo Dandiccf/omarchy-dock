@@ -5,29 +5,235 @@ import Quickshell.Io
 import qs.Commons
 import "DockModel.js" as DockModel
 
-// An app dock: pinned apps, running apps, and a grid of every app. A floating
-// workspace has no tiles to hand the apps out, so the dock is a place to find
-// them there. Tiled workspaces get it too, unless turned off. It stays out
-// on an empty workspace and hides once there is a window, and it is where
-// minimized windows wait.
+// Enhanced Omarchy app dock: pinned Hub + separate unpinned running apps area,
+// hover info & interactive window picker, Fedora-style multi-window dots,
+// floating-only visibility mode, hover magnification, and quick actions.
 Item {
   id: root
 
   property var shell: null
   property var manifest: null
 
-  readonly property var appLibrary: shell ? shell.appLibrary : null
-  readonly property var dockConfig: shell && shell.shellConfig && shell.shellConfig.dock ? shell.shellConfig.dock : ({})
-  readonly property var defaultDockConfig: shell && shell.defaultsConfig && shell.defaultsConfig.dock ? shell.defaultsConfig.dock : ({})
+  readonly property string homeDir: Quickshell.env("HOME")
+  property string omarchyPath: Quickshell.env("OMARCHY_PATH") || "/usr/share/omarchy"
+  readonly property string pluginDir: homeDir + "/.config/omarchy/plugins/" + (manifest && manifest.id ? manifest.id : "dandiccf.dock")
+  readonly property string settingsPath: pluginDir + "/settings.json"
+  readonly property string userIconsPath: (Quickshell.env("XDG_DATA_HOME") || (homeDir + "/.local/share")) + "/icons/"
+
+  // Cloned plugins receive the capability-scoped PluginShellApi which does not
+  // expose shellConfig or defaultsConfig directly, so we watch shell.json and
+  // defaults directly to stay 100% in sync with `omarchy dock ...` commands.
+  WatchedFile {
+    id: userShellConfigFile
+    path: root.homeDir + "/.config/omarchy/shell.json"
+  }
+
+  WatchedFile {
+    id: defaultShellConfigFile
+    path: root.omarchyPath + "/config/omarchy/shell.json"
+  }
+
+  WatchedFile {
+    id: pluginSettingsFile
+    path: root.settingsPath
+  }
+
+  WatchedFile {
+    id: iconRevisionFile
+    path: root.userIconsPath + "icons.revision"
+  }
+
+  function parseJsonObject(text) {
+    if (!text || !text.trim()) return ({})
+    try {
+      var parsed = JSON.parse(text)
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : ({})
+    } catch (e) {
+      return ({})
+    }
+  }
+
+  readonly property var userShellConfig: root.shell && root.shell.shellConfig
+    ? root.shell.shellConfig
+    : parseJsonObject(userShellConfigFile.text)
+
+  readonly property var defaultShellConfig: root.shell && root.shell.defaultsConfig
+    ? root.shell.defaultsConfig
+    : parseJsonObject(defaultShellConfigFile.text)
+
+  readonly property var dockConfig: userShellConfig && userShellConfig.dock ? userShellConfig.dock : ({})
+  readonly property var defaultDockConfig: defaultShellConfig && defaultShellConfig.dock ? defaultShellConfig.dock : ({})
+
+  // Plugin-local settings (stored in settings.json inside this plugin folder
+  // so shell.json never receives unknown keys that could interfere with updates).
+  readonly property var defaultPluginSettings: ({
+    visibilityOverride: "floating",
+    iconSize: 36,
+    magnification: "subtle",
+    showWindowPopover: true,
+    showSeparator: true,
+    scrollToCycle: true,
+    clickActiveMinimizes: false
+  })
+
+  property var pendingPluginSettings: null
+  readonly property var pluginSettings: {
+    var base = Object.assign({}, defaultPluginSettings)
+    var disk = parseJsonObject(pluginSettingsFile.text)
+    for (var k in disk) base[k] = disk[k]
+    if (pendingPluginSettings) {
+      for (var p in pendingPluginSettings) base[p] = pendingPluginSettings[p]
+    }
+    return base
+  }
+
+  Connections {
+    target: pluginSettingsFile
+    function onTextChanged() { root.pendingPluginSettings = null }
+  }
+
+  function setPluginSetting(key, value) {
+    var next = Object.assign({}, root.pluginSettings)
+    next[key] = value
+    root.pendingPluginSettings = next
+    var json = JSON.stringify(next, null, 2)
+    Util.execArgv([
+      "sh", "-c",
+      "mkdir -p \"$(dirname \"$1\")\" && tmp=$(mktemp \"$1.XXXXXX\") && printf '%s\\n' \"$2\" > \"$tmp\" && mv \"$tmp\" \"$1\"",
+      "--", root.settingsPath, json
+    ])
+  }
+
+  readonly property int configuredIconSize: {
+    var s = Number(pluginSettings.iconSize)
+    return (isFinite(s) && s >= 24 && s <= 72) ? Math.round(s) : 36
+  }
+  readonly property string magnification: {
+    var m = String(pluginSettings.magnification || "subtle").toLowerCase()
+    return (m === "off" || m === "subtle" || m === "macos") ? m : "subtle"
+  }
+  readonly property bool showWindowPopover: pluginSettings.showWindowPopover !== false
+  readonly property bool showSeparator: pluginSettings.showSeparator !== false
+  readonly property bool scrollToCycle: pluginSettings.scrollToCycle !== false
+  readonly property bool clickActiveMinimizes: pluginSettings.clickActiveMinimizes === true
+
+  // Built-in AppLibrary fallback for cloned service plugins (where
+  // PluginShellApi does not inject shell.appLibrary).
+  QtObject {
+    id: localAppLibrary
+
+    signal appsChanged()
+    signal removalNeedsTerminal()
+
+    readonly property string themeRev: String(iconRevisionFile.text || "").trim()
+
+    function entryName(entry) {
+      return entry ? String(entry.name || entry.id || "") : ""
+    }
+
+    function entrySubtext(entry) {
+      return entry ? String(entry.genericName || entry.comment || "") : ""
+    }
+
+    function iconSource(icon) {
+      var rev = themeRev
+      function lookup(name) {
+        var value = String(name || "").trim()
+        if (value.length === 0) return ""
+        if (value.indexOf("file://") === 0 || value.indexOf("image://") === 0) return value
+        if (value.charAt(0) === "/") {
+          return Util.fileUrl(value) + (rev && value.indexOf(root.userIconsPath) === 0 ? "?theme=" + rev : "")
+        }
+        var themed = Quickshell.iconPath(value, true)
+        if (themed && themed.length > 0) {
+          if (rev && themed.indexOf(root.userIconsPath) >= 0) return themed + "?theme=" + rev
+          return themed
+        }
+        return ""
+      }
+      var candidates = Array.isArray(icon) ? icon : [icon]
+      for (var i = 0; i < candidates.length; i++) {
+        var resolved = lookup(candidates[i])
+        if (resolved.length > 0) return resolved
+      }
+      return Quickshell.iconPath("application-x-executable", true)
+    }
+
+    function sortedEntries(query) {
+      var q = String(query || "").trim().toLowerCase()
+      var values = DesktopEntries.applications.values
+      var out = []
+      for (var i = 0; i < values.length; i++) {
+        var e = values[i]
+        if (!e || e.noDisplay) continue
+        if (q.length > 0) {
+          var hay = (String(e.name || "") + " " + String(e.genericName || "") + " " + String(e.comment || "") + " " + String(e.id || "")).toLowerCase()
+          if (hay.indexOf(q) < 0) continue
+        }
+        out.push(e)
+      }
+      out.sort(function(a, b) {
+        return String(a.name || a.id || "").localeCompare(String(b.name || b.id || ""))
+      })
+      return out
+    }
+
+    function terminalCommand(entry) {
+      if (!entry || !entry.runInTerminal) return []
+      return (entry.command || []).filter(function(word) { return !/^%[a-zA-Z]$/.test(String(word)) })
+    }
+
+    function launch(desktopId, name) {
+      var id = String(desktopId || "")
+      if (!id) return
+      var entry = DesktopEntries.byId(id)
+      var command = terminalCommand(entry)
+      if (command.length > 0) {
+        Util.execArgv(["omarchy-launch-tui"].concat(command))
+        return
+      }
+      Util.execArgv(["uwsm-app", "--", "gtk-launch", "--", id + ".desktop"])
+    }
+
+    function dockClickMode(desktopId) {
+      var id = String(desktopId || "")
+      if (id === "omarchy-terminal" || id === "omarchy-agent") return "new"
+      return ""
+    }
+
+    function refreshIcons() {}
+    function refreshVersions() {}
+    function version(entry) { return "" }
+    function remove(desktopId, name) {}
+  }
+
+  readonly property var appLibrary: root.shell && root.shell.appLibrary ? root.shell.appLibrary : localAppLibrary
+
   readonly property string position: DockModel.normalizePosition(dockConfig.position)
   readonly property bool vertical: DockModel.isVertical(position)
-  readonly property string visibility: DockModel.normalizeVisibility(dockConfig.visibility, dockConfig.autohide)
+  readonly property string baseVisibility: DockModel.normalizeVisibility(dockConfig.visibility, dockConfig.autohide)
+  // If shell.json turns the dock completely off, honor that; otherwise apply
+  // our local visibilityOverride (e.g. "floating") when configured.
+  readonly property string visibility: {
+    if (baseVisibility === "off") return "off"
+    var override = String(pluginSettings.visibilityOverride || "").trim().toLowerCase()
+    if (override === "floating") return "floating"
+    return baseVisibility
+  }
+
+  function setVisibilityMode(mode) {
+    if (mode === "floating") {
+      root.setPluginSetting("visibilityOverride", "floating")
+      if (root.baseVisibility === "off") Util.execDetached("omarchy-dock visibility first-app")
+    } else {
+      root.setPluginSetting("visibilityOverride", "")
+      Util.execDetached("omarchy-dock visibility " + mode)
+    }
+  }
+
   // Auto unless set to glassy or none, or turned on or off as the
   // backdrop it used to be.
   readonly property string background: dockConfig.background || (dockConfig.backdrop === false ? "none" : dockConfig.backdrop === true ? "glassy" : "auto")
-  // Hyprland blurs behind the dock only while its toggle follows a dock that is
-  // turned on and may show its shelf, so whatever wrote shell.json, the shell
-  // brings it along, from its first start onwards.
   readonly property bool blurred: background !== "none" && visibility !== "off"
   onBlurredChanged: Util.execDetached("omarchy-dock sync-glass")
 
@@ -38,23 +244,15 @@ Item {
   property real moveLength: 0
   property real moveThickness: 0
 
-  // The dock's order for the session, as desktop ids, set when the user moves
-  // an app: a drag moves it, and keeping it in the dock puts it at the end. An
-  // app the order does not know yet goes at the end. Pins are saved in this
-  // order.
+  // The dock's order for the session, as desktop ids.
   property var order: []
-
-  // A reorder shows at once rather than when the saved config comes back.
-  // Pins saved from outside the dock in another order, such as a reset to the
-  // defaults, take over from the session's order.
   property var pendingPins: null
   onDockConfigChanged: {
     if (!pendingPins && !DockModel.orderKeepsPins(order, DockModel.pinnedIds(dockConfig, defaultDockConfig))) order = []
     pendingPins = null
   }
 
-  // Entries that can claim a terminal app's window: those run in a terminal,
-  // and those that hand the terminal an app id of their own.
+  // Entries that can claim a terminal app's window.
   readonly property var terminalEntries: {
     var values = DesktopEntries.applications.values
     var out = []
@@ -66,8 +264,7 @@ Item {
     return out
   }
 
-  // Entries that name a web app's window, which can claim that app's other
-  // windows.
+  // Entries that name a web app's window.
   readonly property var webAppEntries: {
     var values = DesktopEntries.applications.values
     var out = []
@@ -86,8 +283,8 @@ Item {
     return id ? DesktopEntries.byId(id) : null
   }
 
-  // A pinned app that is not installed has nothing to launch, so it is left
-  // out until it is. Windows are matched to the desktop entry that claims them.
+  // Pinned apps (Hub) come first, followed by unpinned running apps in their
+  // own separate area.
   readonly property var items: {
     var appsRevision = DesktopEntries.applications.values.length
     var pinned = (root.pendingPins || DockModel.pinnedIds(dockConfig, defaultDockConfig)).filter(function(id) {
@@ -97,26 +294,29 @@ Item {
     var windows = []
     var toplevels = Hyprland.toplevels.values
     for (var i = 0; i < toplevels.length; i++) {
-      var toplevel = toplevels[i].wayland
+      var hyprWin = toplevels[i]
+      var toplevel = hyprWin.wayland
       if (!toplevel || !toplevel.appId) continue
-      var workspace = toplevels[i].workspace
+      var workspace = hyprWin.workspace
       var minimized = !!workspace && DockModel.isMinimizedWorkspace(workspace.name)
-      // A dialog belongs to its parent's window and has no place of its own,
-      // unless it is minimized: the dock is then the only way back to it.
       if (toplevel.parent && !minimized) continue
       var entry = root.entryForAppId(toplevel.appId)
       windows.push({
         key: entry ? DockModel.standInKey(entry.id, entry.categories, pinned) : toplevel.appId,
         hasEntry: !!entry && !entry.noDisplay,
         workspaceId: workspace ? workspace.id : -1,
+        workspaceName: workspace ? String(workspace.name || workspace.id) : "",
         minimized: minimized,
-        address: toplevels[i].address,
+        address: hyprWin.address,
         toplevel: toplevel
       })
     }
 
     return DockModel.orderItems(DockModel.buildItems(pinned, windows), root.order)
   }
+
+  readonly property int pinnedCount: DockModel.pinnedCount(root.items)
+  readonly property int separatorIndex: root.showSeparator ? DockModel.separatorIndex(root.items) : -1
 
   readonly property var itemsByKey: {
     var byKey = {}
@@ -128,11 +328,7 @@ Item {
     return root.itemsByKey[key] || null
   }
 
-  // The dock's slots follow this model rather than the items list itself, so
-  // a slot survives a window opening or closing instead of being rebuilt
-  // under the pointer, and a reorder moves slots rather than replacing them.
   property alias itemModel: itemModel
-
   ListModel { id: itemModel }
 
   onItemsChanged: syncItemModel()
@@ -156,8 +352,7 @@ Item {
     root.settleLaunches()
   }
 
-  // An app launched from the dock pulses its dot until a new window of it
-  // shows up, a bar panel opens, or ten seconds pass.
+  // An app launched from the dock pulses until a new window shows up or 10s pass.
   property var launches: ({})
   readonly property int launchTimeout: 10000
 
@@ -198,6 +393,33 @@ Item {
     return item ? DesktopEntries.byId(item.key) : null
   }
 
+  function displayNameFor(item) {
+    if (!item) return ""
+    var entry = entryFor(item)
+    if (entry && entry.name) return String(entry.name)
+    return DockModel.fallbackName(item.key)
+  }
+
+  function actionsFor(item) {
+    var entry = entryFor(item)
+    if (!entry || !entry.actions) return []
+    var out = []
+    for (var i = 0; i < entry.actions.length; i++) {
+      var act = entry.actions[i]
+      if (act && act.name) out.push(act)
+    }
+    return out
+  }
+
+  function runAction(action) {
+    if (!action) return
+    try {
+      action.execute()
+    } catch (e) {
+      console.warn("dock: desktop action failed:", e)
+    }
+  }
+
   function iconFor(item) {
     var entry = entryFor(item)
     var candidates = DockModel.iconCandidates(entry ? entry.icon : "", item ? item.key : "")
@@ -226,7 +448,16 @@ Item {
     if (!item) return
     var monitor = Hyprland.focusedMonitor
     var workspaceId = monitor && monitor.activeWorkspace ? monitor.activeWorkspace.id : -1
-    var mode = root.appLibrary ? root.appLibrary.dockClickMode(item.key) : ""
+    var mode = root.appLibrary && typeof root.appLibrary.dockClickMode === "function"
+      ? root.appLibrary.dockClickMode(item.key) : ""
+    // Optional GNOME-style toggle: clicking an already-focused single-window app minimizes it.
+    if (root.clickActiveMinimizes && mode !== "new" && item.windows.length === 1) {
+      var only = item.windows[0]
+      if (!only.minimized && only.toplevel && only.toplevel.activated) {
+        root.minimizeWindow(only)
+        return
+      }
+    }
     var index = DockModel.pickClickWindow(mode, item.windows.map(function(window) {
       return { workspaceId: window.workspaceId, minimized: window.minimized, activated: window.toplevel.activated }
     }), workspaceId)
@@ -235,6 +466,16 @@ Item {
       return
     }
     root.bringForward(item.windows[index])
+  }
+
+  function cycleWindow(item, delta) {
+    if (!item || !item.windows || item.windows.length === 0) return
+    var monitor = Hyprland.focusedMonitor
+    var workspaceId = monitor && monitor.activeWorkspace ? monitor.activeWorkspace.id : -1
+    var index = DockModel.pickWindow(item.windows.map(function(window) {
+      return { workspaceId: window.workspaceId, minimized: window.minimized, activated: window.toplevel.activated }
+    }), workspaceId, delta < 0 ? -1 : 1)
+    if (index >= 0) root.bringForward(item.windows[index])
   }
 
   property var pendingNoAnimUnsets: []
@@ -253,8 +494,6 @@ Item {
       Hyprland.dispatch("hl.dsp.window.set_prop({ prop = \"no_anim\", value = \"unset\", window = \"address:" + addresses[i] + "\" })")
   }
 
-  // If the dock is disabled or reloaded within 400ms of restoring a minimized
-  // window, flush pending resets immediately so no_anim isn't left stuck on.
   Component.onDestruction: flushNoAnimUnsets()
 
   Timer {
@@ -264,12 +503,18 @@ Item {
     onTriggered: root.flushNoAnimUnsets()
   }
 
+  function normalizedAddress(win) {
+    var address = String(win && win.address || "").trim()
+    if (address && address.indexOf("0x") !== 0) address = "0x" + address
+    return /^0x[0-9a-f]+$/i.test(address) ? address : ""
+  }
+
   // A minimized window first comes back to the workspace in front of the user.
   function bringForward(window) {
-    var address = String(window.address || "").trim()
-    if (address && address.indexOf("0x") !== 0) address = "0x" + address
-    if (!/^0x[0-9a-f]+$/i.test(address)) {
-      window.toplevel.activate()
+    if (!window) return
+    var address = normalizedAddress(window)
+    if (!address) {
+      if (window.toplevel) window.toplevel.activate()
       return
     }
     var target = "window = \"address:" + address + "\""
@@ -277,19 +522,35 @@ Item {
       var monitor = Hyprland.focusedMonitor
       var workspace = monitor && monitor.activeWorkspace ? monitor.activeWorkspace.id : -1
       if (!(workspace >= 1)) return
-      // A restored window is simply there again, without animating in.
       Hyprland.dispatch("hl.dsp.window.set_prop({ prop = \"no_anim\", value = \"1\", " + target + " })")
       Hyprland.dispatch("hl.dsp.window.move({ workspace = \"" + workspace + "\", " + target + " })")
       scheduleNoAnimUnset(address)
     }
     Hyprland.dispatch("hl.dsp.focus({ " + target + " })")
-    // Raising a tiled window also changes the order cycle_next walks.
     Hyprland.dispatch(`function()
       local window = hl.get_window("address:${address}")
       if window and window.floating then
         hl.dispatch(hl.dsp.window.alter_zorder({ mode = "top", window = window }))
       end
     end`)
+  }
+
+  function minimizeWindow(window) {
+    if (!window || window.minimized) return
+    var address = normalizedAddress(window)
+    if (!address) return
+    Util.execDetached("omarchy-hyprland-window-minimize " + Util.shellQuote(address))
+  }
+
+  function minimizeAll(item) {
+    if (!item || !item.windows) return
+    for (var i = 0; i < item.windows.length; i++) {
+      if (!item.windows[i].minimized) root.minimizeWindow(item.windows[i])
+    }
+  }
+
+  function closeWindow(window) {
+    if (window && window.toplevel) window.toplevel.close()
   }
 
   function quit(item) {
@@ -314,8 +575,7 @@ Item {
   }
 
   // Moves an app to a slot in the dock's order, pinning it there; the pins are
-  // saved in the new order. The index counts the slots once the app has left
-  // its own.
+  // saved in the new order.
   function placeAt(key, index) {
     if (!key) return
     root.order = DockModel.orderWithKeyAt(root.shownKeys(), key, index)
@@ -325,39 +585,51 @@ Item {
     root.savePins(DockModel.pinsInOrder(root.order, pinned, root.pinnedKeys))
   }
 
-  // A reorder shows at once; the saved config catches up after.
   function savePins(pins) {
     root.pendingPins = pins
     Util.execDetached("omarchy-dock pinned " + pins.map(function(id) { return Util.shellQuote(id) }).join(" "))
   }
 
+  // Dragging within the pinned Hub reorders pins; dragging an unpinned app into
+  // the Hub pins it at that slot (macOS style); dragging an unpinned app within
+  // the unpinned section just reorders it there without pinning it.
   function moveItem(fromIndex, toIndex) {
-    if (fromIndex !== toIndex) root.placeAt(root.shownKeys()[fromIndex], toIndex)
+    if (fromIndex === toIndex) return
+    var keys = root.shownKeys()
+    var key = keys[fromIndex]
+    if (!key) return
+    var item = root.itemFor(key)
+    var wasPinned = !!(item && item.pinned)
+    var pCount = root.pinnedCount
+    if (wasPinned) {
+      var clamped = Math.max(0, Math.min(Math.max(0, pCount - 1), toIndex))
+      root.placeAt(key, clamped)
+    } else if (toIndex < pCount) {
+      root.placeAt(key, toIndex)
+    } else {
+      root.order = DockModel.orderWithKeyAt(keys, key, toIndex)
+    }
   }
 
   // An app dropped before the slot at index, counted as the slots stand.
   function pinAt(key, index) {
     var from = root.shownKeys().indexOf(key)
-    root.placeAt(key, from >= 0 && from < index ? index - 1 : index)
+    var target = from >= 0 && from < index ? index - 1 : index
+    target = Math.max(0, Math.min(root.pinnedCount, target))
+    root.placeAt(key, target)
   }
 
-  // Keeping an app in the dock puts it at the end; taking one out leaves it in
-  // its slot while it still runs.
   function setPinned(key, pinned) {
     if (!key) return
     if (pinned) {
-      root.placeAt(key, root.shownKeys().length)
+      root.placeAt(key, root.pinnedCount)
     } else {
       root.pendingPins = root.pinnedKeys.filter(function(other) { return other !== key })
       Util.execDetached("omarchy-dock unpin " + Util.shellQuote(key))
     }
   }
 
-  // Each workspace's layout is read once and cached. It only changes through
-  // the layout commands, which ask the dock to refresh, or a config reload.
-  // A refresh reads every layout again but keeps the old ones until the new
-  // ones arrive: a theme switch reloads the config, and clearing them would
-  // hide the dock in the middle of the switch.
+  // Workspace layout tracking ("floating", "dwindle", "scrolling", etc.).
   property var modes: ({})
   property var readModes: ({})
   property var pendingModes: []
@@ -392,8 +664,6 @@ Item {
     for (var i = 0; i < monitors.length; i++) {
       if (monitors[i].activeWorkspace) root.readMode(monitors[i].activeWorkspace.id)
     }
-    // Read the rest ahead of time, so the dock shows or hides the moment the
-    // user switches to one.
     var workspaces = Hyprland.workspaces.values
     for (var j = 0; j < workspaces.length; j++) root.readMode(workspaces[j].id)
   }
@@ -409,9 +679,7 @@ Item {
     stdout: StdioCollector {
       onStreamFinished: {
         var mode = text.trim()
-        // A read that started before a refresh may predate the change.
         if (root.modeProcGeneration !== root.modeGeneration) return
-        // A failed read is tried again the next time it is asked for.
         if (!mode) {
           delete root.readModes[root.modeProcWorkspace]
           return
@@ -421,7 +689,6 @@ Item {
         root.modes = next
       }
     }
-    // Deferred: the process still reports running while it signals exit.
     onExited: Qt.callLater(root.readNextMode)
   }
 
@@ -430,8 +697,6 @@ Item {
     function onRawEvent(event) {
       var name = event ? String(event.name) : ""
       if (name === "configreloaded") root.refresh()
-      // Hyprland's window and workspace lists do not follow fullscreen on
-      // their own.
       else if (name === "fullscreen") {
         Hyprland.refreshWorkspaces()
         Hyprland.refreshToplevels()
@@ -442,13 +707,10 @@ Item {
   ShellIpc {
     target: "omarchy.dock"
 
-    // The layout commands call this after changing a workspace's mode.
     function refresh(): void { root.refresh() }
     function apps(): void { appGrid.opened ? appGrid.close() : root.openApps() }
   }
 
-  // An app dragged out of the app grid: the grid holds the pointer and
-  // reports where it is, and the dock on that screen shows where it would land.
   function dockOn(screen) {
     var windows = docks.instances
     for (var i = 0; i < windows.length; i++) {

@@ -1,0 +1,9 @@
+{
+  "visibilityOverride": "floating",
+  "iconSize": 36,
+  "magnification": "subtle",
+  "showWindowPopover": true,
+  "showSeparator": true,
+  "scrollToCycle": true,
+  "clickActiveMinimizes": false
+}
