@@ -1,10 +1,17 @@
 {
   "visibilityOverride": "floating",
-  "iconSize": 29,
+  "iconSize": 36,
   "magnification": "subtle",
   "indicatorStyle": "dots",
   "showWindowPopover": true,
+  "livePreviews": true,
+  "dodgeWindows": true,
+  "bounceAnimation": true,
+  "dragOffUnpin": true,
+  "showBadges": true,
+  "isolateWorkspace": false,
   "showSeparator": true,
+  "showStacks": true,
   "scrollToCycle": true,
   "clickActiveMinimizes": false
 }

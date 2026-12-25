@@ -2,12 +2,16 @@ import QtQuick
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
+import Quickshell.Services.SystemTray
 import qs.Commons
 import "DockModel.js" as DockModel
 
-// Enhanced Omarchy app dock: pinned Hub + separate unpinned running apps area,
-// hover info & interactive window picker, Fedora-style multi-window dots,
-// floating-only visibility mode, hover magnification, and quick actions.
+// Enhanced Omarchy app dock backend:
+// - Pinned Hub + separate unpinned running apps (with optional workspace isolation)
+// - Live Lumi unread mail + desktop notification & Hyprland urgent badges
+// - Downloads stack & Trash monitoring + actions
+// - Workspace layout tracking (floating vs tiling/scrolling) + window-dodge geometry refresh
+// - Isolated plugin settings (settings.json) + shell.json watcher for full CLI compatibility
 Item {
   id: root
 
@@ -19,10 +23,9 @@ Item {
   readonly property string pluginDir: homeDir + "/.config/omarchy/plugins/" + (manifest && manifest.id ? manifest.id : "dandiccf.dock")
   readonly property string settingsPath: pluginDir + "/settings.json"
   readonly property string userIconsPath: (Quickshell.env("XDG_DATA_HOME") || (homeDir + "/.local/share")) + "/icons/"
+  readonly property string notifDir: (Quickshell.env("XDG_STATE_HOME") || (homeDir + "/.local/state")) + "/omarchy/notifications"
+  readonly property double startEpochSec: Date.now() / 1000
 
-  // Cloned plugins receive the capability-scoped PluginShellApi which does not
-  // expose shellConfig or defaultsConfig directly, so we watch shell.json and
-  // defaults directly to stay 100% in sync with `omarchy dock ...` commands.
   WatchedFile {
     id: userShellConfigFile
     path: root.homeDir + "/.config/omarchy/shell.json"
@@ -43,6 +46,16 @@ Item {
     path: root.userIconsPath + "icons.revision"
   }
 
+  WatchedFile {
+    id: liveNotifsFile
+    path: root.notifDir + "/live.json"
+  }
+
+  WatchedFile {
+    id: historyNotifsFile
+    path: root.notifDir + "/history.json"
+  }
+
   function parseJsonObject(text) {
     if (!text || !text.trim()) return ({})
     try {
@@ -50,6 +63,16 @@ Item {
       return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : ({})
     } catch (e) {
       return ({})
+    }
+  }
+
+  function parseJsonArray(text) {
+    if (!text || !text.trim()) return []
+    try {
+      var parsed = JSON.parse(text)
+      return Array.isArray(parsed) ? parsed : []
+    } catch (e) {
+      return []
     }
   }
 
@@ -64,15 +87,20 @@ Item {
   readonly property var dockConfig: userShellConfig && userShellConfig.dock ? userShellConfig.dock : ({})
   readonly property var defaultDockConfig: defaultShellConfig && defaultShellConfig.dock ? defaultShellConfig.dock : ({})
 
-  // Plugin-local settings (stored in settings.json inside this plugin folder
-  // so shell.json never receives unknown keys that could interfere with updates).
   readonly property var defaultPluginSettings: ({
     visibilityOverride: "floating",
     iconSize: 36,
     magnification: "subtle",
     indicatorStyle: "dots",
     showWindowPopover: true,
+    livePreviews: true,
+    dodgeWindows: true,
+    bounceAnimation: true,
+    dragOffUnpin: true,
+    showBadges: true,
+    isolateWorkspace: false,
     showSeparator: true,
+    showStacks: true,
     scrollToCycle: true,
     clickActiveMinimizes: false
   })
@@ -120,12 +148,18 @@ Item {
     return (s === "dots" || s === "dashes" || s === "single") ? s : "dots"
   }
   readonly property bool showWindowPopover: pluginSettings.showWindowPopover !== false
+  readonly property bool livePreviews: pluginSettings.livePreviews !== false
+  readonly property bool dodgeWindows: pluginSettings.dodgeWindows !== false
+  readonly property bool bounceAnimation: pluginSettings.bounceAnimation !== false
+  readonly property bool dragOffUnpin: pluginSettings.dragOffUnpin !== false
+  readonly property bool showBadges: pluginSettings.showBadges !== false
+  readonly property bool isolateWorkspace: pluginSettings.isolateWorkspace === true
   readonly property bool showSeparator: pluginSettings.showSeparator !== false
+  readonly property bool showStacks: pluginSettings.showStacks !== false
   readonly property bool scrollToCycle: pluginSettings.scrollToCycle !== false
   readonly property bool clickActiveMinimizes: pluginSettings.clickActiveMinimizes === true
 
-  // Built-in AppLibrary fallback for cloned service plugins (where
-  // PluginShellApi does not inject shell.appLibrary).
+  // Built-in AppLibrary fallback for cloned service plugins
   QtObject {
     id: localAppLibrary
 
@@ -219,8 +253,6 @@ Item {
   readonly property string position: DockModel.normalizePosition(dockConfig.position)
   readonly property bool vertical: DockModel.isVertical(position)
   readonly property string baseVisibility: DockModel.normalizeVisibility(dockConfig.visibility, dockConfig.autohide)
-  // If shell.json turns the dock completely off, honor that; otherwise apply
-  // our local visibilityOverride (e.g. "floating") when configured.
   readonly property string visibility: {
     if (baseVisibility === "off") return "off"
     var override = String(pluginSettings.visibilityOverride || "").trim().toLowerCase()
@@ -238,20 +270,15 @@ Item {
     }
   }
 
-  // Auto unless set to glassy or none, or turned on or off as the
-  // backdrop it used to be.
   readonly property string background: dockConfig.background || (dockConfig.backdrop === false ? "none" : dockConfig.backdrop === true ? "glassy" : "auto")
   readonly property bool blurred: background !== "none" && visibility !== "off"
   onBlurredChanged: Util.execDetached("omarchy-dock sync-glass")
 
-  // A dock being dragged by its apps button: the screen it is on, the edge it
-  // would land on, and its size, for the outline that previews the move.
   property var moveScreen: null
   property string moveEdge: ""
   property real moveLength: 0
   property real moveThickness: 0
 
-  // The dock's order for the session, as desktop ids.
   property var order: []
   property var pendingPins: null
   onDockConfigChanged: {
@@ -259,7 +286,224 @@ Item {
     pendingPins = null
   }
 
-  // Entries that can claim a terminal app's window.
+  // ---- Lumi SystemTray live unread mail counter ----
+  readonly property var lumiTrayItem: {
+    var items = SystemTray.items.values
+    for (var i = 0; i < items.length; i++) {
+      if (items[i] && items[i].id === "io.github.Dandiccf.Lumi") return items[i]
+    }
+    return null
+  }
+
+  QsMenuOpener {
+    id: lumiMenu
+    menu: root.lumiTrayItem ? root.lumiTrayItem.menu : null
+  }
+
+  readonly property int lumiUnreadCount: {
+    if (!root.lumiTrayItem) return 0
+    var children = lumiMenu.children ? lumiMenu.children.values : []
+    var groups = [[]]
+    var limit = Math.min(children.length, 64)
+    for (var i = 0; i < limit; i++) {
+      var entry = children[i]
+      if (!entry) continue
+      if (entry.isSeparator) groups.push([])
+      else groups[groups.length - 1].push(entry)
+    }
+    var mailGroup = groups.length >= 4 ? groups[1] : []
+    var summary = mailGroup[0] || null
+    if (summary) {
+      if (summary.enabled !== true) return 0
+      var sm = String(summary.text || "").match(/[0-9]+/)
+      if (sm) return Math.max(1, Number(sm[0]))
+      var tm = String(root.lumiTrayItem.tooltipDescription || root.lumiTrayItem.tooltipTitle || "").match(/[0-9]+/)
+      if (tm && Number(tm[0]) > 0) return Number(tm[0])
+      return Math.max(1, mailGroup.length - 1)
+    }
+    var tip = String(root.lumiTrayItem.tooltipDescription || root.lumiTrayItem.tooltipTitle || "")
+    var m = tip.match(/[0-9]+/)
+    return (m && Number(m[0]) > 0) ? Number(m[0]) : 0
+  }
+
+  // ---- Desktop notifications & urgent window badges ----
+  property var appSeenAt: ({})
+  property var urgentAddresses: ({})
+  property int geometryRevision: 0
+
+  readonly property var recentNotifications: {
+    var live = parseJsonArray(liveNotifsFile.text)
+    var hist = parseJsonArray(historyNotifsFile.text)
+    var seen = ({})
+    var out = []
+    function addAll(list) {
+      for (var i = 0; i < list.length; i++) {
+        var n = list[i]
+        if (!n) continue
+        var k = String(n.key || (String(n.app || "") + ":" + String(n.ts || i)))
+        if (seen[k]) continue
+        seen[k] = true
+        out.push(n)
+      }
+    }
+    addAll(live)
+    addAll(hist)
+    return out
+  }
+
+  function normToken(s) {
+    return String(s || "").trim().toLowerCase().replace(/\.desktop$/, "")
+  }
+
+  function itemTokens(item) {
+    var tokens = []
+    if (!item) return tokens
+    var k = normToken(item.key)
+    if (k) {
+      tokens.push(k)
+      var dot = k.lastIndexOf(".")
+      if (dot >= 0 && dot < k.length - 1) tokens.push(k.slice(dot + 1))
+    }
+    var entry = entryFor(item)
+    if (entry) {
+      var n = normToken(entry.name)
+      if (n) tokens.push(n)
+      var ic = normToken(entry.icon)
+      if (ic) tokens.push(ic)
+      var sc = normToken(entry.startupClass)
+      if (sc) tokens.push(sc)
+    }
+    return tokens
+  }
+
+  function notifMatchesTokens(notif, tokens) {
+    if (!notif || tokens.length === 0) return false
+    var gk = normToken(notif.groupKey)
+    if (gk.indexOf("app:") === 0) gk = gk.slice(4)
+    var app = normToken(notif.app)
+    var icon = normToken(notif.appIcon)
+    for (var i = 0; i < tokens.length; i++) {
+      var t = tokens[i]
+      if (!t) continue
+      if (t === gk || t === app || t === icon) return true
+    }
+    return false
+  }
+
+  function markAppSeen(key) {
+    if (!key) return
+    var next = Object.assign({}, root.appSeenAt)
+    next[key] = Date.now() / 1000
+    root.appSeenAt = next
+  }
+
+  function clearUrgentAddress(rawAddr) {
+    var addr = String(rawAddr || "").trim().replace(/^0x/i, "").toLowerCase()
+    if (!addr || !root.urgentAddresses[addr]) return
+    var next = Object.assign({}, root.urgentAddresses)
+    delete next[addr]
+    root.urgentAddresses = next
+  }
+
+  function isUrgent(item) {
+    if (!item || !item.windows) return false
+    for (var i = 0; i < item.windows.length; i++) {
+      var w = item.windows[i]
+      if (w.urgent) return true
+      var norm = String(w.address || "").trim().replace(/^0x/i, "").toLowerCase()
+      if (norm && root.urgentAddresses[norm]) return true
+    }
+    return false
+  }
+
+  function badgeCountFor(item) {
+    if (!root.showBadges || !item) return 0
+    // Authoritative live unread mail count for Lumi via SystemTray
+    if (item.key === "io.github.Dandiccf.Lumi" && root.lumiTrayItem) {
+      return root.lumiUnreadCount
+    }
+    var since = Math.max(root.startEpochSec, Number(root.appSeenAt[item.key] || 0))
+    var tokens = itemTokens(item)
+    var count = 0
+    var notifs = root.recentNotifications
+    for (var i = 0; i < notifs.length; i++) {
+      var n = notifs[i]
+      var ts = Number(n.ts || 0)
+      if (ts <= since) continue
+      if (notifMatchesTokens(n, tokens)) count++
+    }
+    if (count === 0 && isUrgent(item)) return 1
+    return count
+  }
+
+  // ---- Downloads stack & Trash monitoring ----
+  property var downloadEntries: []
+  property int trashCount: 0
+
+  function refreshStacks() {
+    if (!root.showStacks) return
+    if (!downloadsProc.running) downloadsProc.running = true
+    if (!trashProc.running) trashProc.running = true
+  }
+
+  function openDownload(path) {
+    if (path) Util.execArgv(["xdg-open", String(path)])
+  }
+
+  function openDownloadsFolder() {
+    Util.execArgv(["xdg-open", root.homeDir + "/Downloads"])
+  }
+
+  function openTrash() {
+    Util.execArgv(["gio", "open", "trash:///"])
+  }
+
+  function emptyTrash() {
+    if (!emptyTrashProc.running) emptyTrashProc.running = true
+  }
+
+  Process {
+    id: downloadsProc
+    command: [
+      "python3", "-c",
+      "import os, json\nd = os.path.expanduser('~/Downloads')\nout = []\nif os.path.isdir(d):\n  entries = []\n  for name in os.listdir(d):\n    if name.startswith('.'): continue\n    p = os.path.join(d, name)\n    try:\n      st = os.lstat(p)\n      entries.append((st.st_mtime, name, p, os.path.isdir(p), st.st_size))\n    except OSError: pass\n  entries.sort(reverse=True)\n  for mtime, name, p, is_dir, sz in entries[:12]:\n    if is_dir: sz_s = ''\n    elif sz < 1024: sz_s = f'{sz} B'\n    elif sz < 1048576: sz_s = f'{sz/1024:.0f} KB'\n    elif sz < 1073741824: sz_s = f'{sz/1048576:.1f} MB'\n    else: sz_s = f'{sz/1073741824:.1f} GB'\n    out.append({'name': name, 'path': p, 'isDir': is_dir, 'size': sz_s})\nprint(json.dumps(out))"
+    ]
+    stdout: StdioCollector {
+      onStreamFinished: {
+        root.downloadEntries = root.parseJsonArray(text)
+      }
+    }
+  }
+
+  Process {
+    id: trashProc
+    command: [
+      "sh", "-c",
+      "dir=\"${XDG_DATA_HOME:-$HOME/.local/share}/Trash/files\"; [ -d \"$dir\" ] && ls -A1 \"$dir\" 2>/dev/null | wc -l || echo 0"
+    ]
+    stdout: StdioCollector {
+      onStreamFinished: {
+        var n = parseInt(text.trim(), 10)
+        root.trashCount = isFinite(n) && n >= 0 ? n : 0
+      }
+    }
+  }
+
+  Process {
+    id: emptyTrashProc
+    command: ["gio", "trash", "--empty"]
+    onExited: root.refreshStacks()
+  }
+
+  Timer {
+    id: stackPollTimer
+    interval: 12000
+    repeat: true
+    running: root.showStacks
+    onTriggered: root.refreshStacks()
+  }
+
+  // ---- Desktop entry matching & dock items ----
   readonly property var terminalEntries: {
     var values = DesktopEntries.applications.values
     var out = []
@@ -271,7 +515,6 @@ Item {
     return out
   }
 
-  // Entries that name a web app's window.
   readonly property var webAppEntries: {
     var values = DesktopEntries.applications.values
     var out = []
@@ -290,10 +533,14 @@ Item {
     return id ? DesktopEntries.byId(id) : null
   }
 
-  // Pinned apps (Hub) come first, followed by unpinned running apps in their
-  // own separate area.
+  readonly property int activeWorkspaceId: {
+    var m = Hyprland.focusedMonitor
+    return m && m.activeWorkspace ? m.activeWorkspace.id : -1
+  }
+
   readonly property var items: {
     var appsRevision = DesktopEntries.applications.values.length
+    var _geom = root.geometryRevision
     var pinned = (root.pendingPins || DockModel.pinnedIds(dockConfig, defaultDockConfig)).filter(function(id) {
       return !!DesktopEntries.byId(id)
     })
@@ -308,18 +555,31 @@ Item {
       var minimized = !!workspace && DockModel.isMinimizedWorkspace(workspace.name)
       if (toplevel.parent && !minimized) continue
       var entry = root.entryForAppId(toplevel.appId)
+      var ipc = hyprWin.lastIpcObject
       windows.push({
         key: entry ? DockModel.standInKey(entry.id, entry.categories, pinned) : toplevel.appId,
         hasEntry: !!entry && !entry.noDisplay,
         workspaceId: workspace ? workspace.id : -1,
         workspaceName: workspace ? String(workspace.name || workspace.id) : "",
         minimized: minimized,
+        urgent: !!(ipc && ipc.urgent),
         address: hyprWin.address,
         toplevel: toplevel
       })
     }
 
-    return DockModel.orderItems(DockModel.buildItems(pinned, windows), root.order)
+    var built = DockModel.orderItems(DockModel.buildItems(pinned, windows), root.order)
+    if (root.isolateWorkspace && root.activeWorkspaceId >= 1) {
+      var ws = root.activeWorkspaceId
+      built = built.filter(function(item) {
+        if (item.pinned) return true
+        for (var k = 0; k < item.windows.length; k++) {
+          if (item.windows[k].minimized || item.windows[k].workspaceId === ws) return true
+        }
+        return false
+      })
+    }
+    return built
   }
 
   readonly property int pinnedCount: DockModel.pinnedCount(root.items)
@@ -359,7 +619,7 @@ Item {
     root.settleLaunches()
   }
 
-  // An app launched from the dock pulses until a new window shows up or 10s pass.
+  // Launching pulse/bounce tracking
   property var launches: ({})
   readonly property int launchTimeout: 10000
 
@@ -438,6 +698,16 @@ Item {
     return Quickshell.iconPath("application-x-executable", true)
   }
 
+  function iconByName(candidates) {
+    if (root.appLibrary) return root.appLibrary.iconSource(candidates)
+    var list = Array.isArray(candidates) ? candidates : [candidates]
+    for (var i = 0; i < list.length; i++) {
+      var themed = Quickshell.iconPath(list[i], true)
+      if (themed && themed.length > 0) return themed
+    }
+    return Quickshell.iconPath("folder", true)
+  }
+
   function launch(item) {
     var entry = entryFor(item)
     if (!entry) return
@@ -453,11 +723,13 @@ Item {
 
   function activate(item) {
     if (!item) return
+    root.markAppSeen(item.key)
     var monitor = Hyprland.focusedMonitor
     var workspaceId = monitor && monitor.activeWorkspace ? monitor.activeWorkspace.id : -1
     var mode = root.appLibrary && typeof root.appLibrary.dockClickMode === "function"
       ? root.appLibrary.dockClickMode(item.key) : ""
-    // Optional GNOME-style toggle: clicking an already-focused single-window app minimizes it.
+    if (root.isolateWorkspace && mode === "") mode = "workspace"
+
     if (root.clickActiveMinimizes && mode !== "new" && item.windows.length === 1) {
       var only = item.windows[0]
       if (!only.minimized && only.toplevel && only.toplevel.activated) {
@@ -516,9 +788,10 @@ Item {
     return /^0x[0-9a-f]+$/i.test(address) ? address : ""
   }
 
-  // A minimized window first comes back to the workspace in front of the user.
   function bringForward(window) {
     if (!window) return
+    if (window.key) root.markAppSeen(window.key)
+    root.clearUrgentAddress(window.address)
     var address = normalizedAddress(window)
     if (!address) {
       if (window.toplevel) window.toplevel.activate()
@@ -581,8 +854,6 @@ Item {
     return root.pinnedKeys.indexOf(key) >= 0
   }
 
-  // Moves an app to a slot in the dock's order, pinning it there; the pins are
-  // saved in the new order.
   function placeAt(key, index) {
     if (!key) return
     root.order = DockModel.orderWithKeyAt(root.shownKeys(), key, index)
@@ -597,9 +868,6 @@ Item {
     Util.execDetached("omarchy-dock pinned " + pins.map(function(id) { return Util.shellQuote(id) }).join(" "))
   }
 
-  // Dragging within the pinned Hub reorders pins; dragging an unpinned app into
-  // the Hub pins it at that slot (macOS style); dragging an unpinned app within
-  // the unpinned section just reorders it there without pinning it.
   function moveItem(fromIndex, toIndex) {
     if (fromIndex === toIndex) return
     var keys = root.shownKeys()
@@ -618,7 +886,6 @@ Item {
     }
   }
 
-  // An app dropped before the slot at index, counted as the slots stand.
   function pinAt(key, index) {
     var from = root.shownKeys().indexOf(key)
     var target = from >= 0 && from < index ? index - 1 : index
@@ -636,7 +903,7 @@ Item {
     }
   }
 
-  // Workspace layout tracking ("floating", "dwindle", "scrolling", etc.).
+  // ---- Workspace layout tracking ("floating", "dwindle", "scrolling") ----
   property var modes: ({})
   property var readModes: ({})
   property var pendingModes: []
@@ -678,6 +945,7 @@ Item {
   Component.onCompleted: {
     refresh()
     syncItemModel()
+    refreshStacks()
     Util.execDetached("omarchy-dock sync-glass")
   }
 
@@ -699,6 +967,16 @@ Item {
     onExited: Qt.callLater(root.readNextMode)
   }
 
+  Timer {
+    id: geometryRefreshTimer
+    interval: 80
+    repeat: false
+    onTriggered: {
+      Hyprland.refreshToplevels()
+      root.geometryRevision++
+    }
+  }
+
   Connections {
     target: Hyprland.workspaces
     function onValuesChanged() {
@@ -711,10 +989,40 @@ Item {
     target: Hyprland
     function onRawEvent(event) {
       var name = event ? String(event.name) : ""
-      if (name === "configreloaded") root.refresh()
-      else if (name === "fullscreen") {
+      var data = event && event.data !== undefined ? String(event.data).trim() : ""
+      if (name === "configreloaded") {
+        root.refresh()
+      } else if (name === "fullscreen") {
         Hyprland.refreshWorkspaces()
         Hyprland.refreshToplevels()
+        root.geometryRevision++
+      } else if (name === "urgent") {
+        var addr = data.replace(/^0x/i, "").toLowerCase()
+        if (addr) {
+          var nextU = Object.assign({}, root.urgentAddresses)
+          nextU[addr] = true
+          root.urgentAddresses = nextU
+        }
+        geometryRefreshTimer.restart()
+      } else if (name === "activewindowv2") {
+        root.clearUrgentAddress(data)
+        // Mark the newly focused app as seen to clear its notification badge.
+        var toplevels = Hyprland.toplevels.values
+        var normFocus = data.replace(/^0x/i, "").toLowerCase()
+        for (var i = 0; i < toplevels.length; i++) {
+          var hw = toplevels[i]
+          if (String(hw.address || "").replace(/^0x/i, "").toLowerCase() === normFocus) {
+            if (hw.wayland && hw.wayland.appId) {
+              var entry = root.entryForAppId(hw.wayland.appId)
+              var k = entry ? DockModel.standInKey(entry.id, entry.categories, root.pinnedKeys) : hw.wayland.appId
+              root.markAppSeen(k)
+            }
+            break
+          }
+        }
+        geometryRefreshTimer.restart()
+      } else if (name === "openwindow" || name === "closewindow" || name === "movewindow" || name === "movewindowv2" || name === "changefloatingmode" || name === "workspacev2") {
+        geometryRefreshTimer.restart()
       }
     }
   }
@@ -734,6 +1042,7 @@ Item {
           mode: root.modes[w.workspaceId] || "",
           floating: w.floating,
           occupied: w.occupied,
+          overlapped: w.windowOverlapsDock,
           fullscreenMode: w.fullscreenMode,
           autohide: w.autohide,
           revealed: w.revealed,
@@ -745,6 +1054,9 @@ Item {
         visibility: root.visibility,
         baseVisibility: root.baseVisibility,
         indicatorStyle: root.indicatorStyle,
+        lumiUnreadCount: root.lumiUnreadCount,
+        trashCount: root.trashCount,
+        downloadsCount: root.downloadEntries.length,
         modes: root.modes,
         windows: windows
       })
