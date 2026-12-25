@@ -376,14 +376,22 @@ PanelWindow {
   property string openSubmenu: ""
   readonly property bool submenuBefore: submenu.x < menu.x
 
+  function shouldKeepRevealed() {
+    return (!!window.dock && Date.now() < window.dock.keepRevealedUntil)
+      || bodyHover.hovered
+      || edgeHover.hovered
+  }
+
   onWorkspaceIdChanged: {
-    window.revealed = false
+    var keepOut = window.shouldKeepRevealed()
     window.resizingDock = false
     window.resizingDivider = null
     window.downloadsOpen = false
     if (dock) dock.liveIconSize = 0
     window.clearHoverCard()
     window.closeMenu()
+    window.revealed = keepOut
+    if (keepOut) postSwitchCheckTimer.restart()
     if (dock) dock.readMode(workspaceId)
   }
   onShownChanged: {
@@ -534,13 +542,29 @@ PanelWindow {
     Region { item: !window.resizingDock && !window.dragging && hoverBridge.visible ? hoverBridge : null }
   }
 
-  onAutohideChanged: window.revealed = false
+  onAutohideChanged: {
+    if (!autohide) {
+      window.revealed = false
+    } else if (window.shouldKeepRevealed()) {
+      window.revealed = true
+      postSwitchCheckTimer.restart()
+    } else {
+      window.revealed = false
+    }
+  }
+
+  Timer {
+    id: postSwitchCheckTimer
+    interval: 850
+    onTriggered: if (window.autohide) hideTimer.restart()
+  }
 
   Timer {
     id: hideTimer
     interval: 180
     onTriggered: {
-      if (!bodyHover.hovered && !edgeHover.hovered && !window.menuOpen && !window.downloadsOpen && !window.hoverCardOpen && !window.dragging && !window.movingDock && !window.resizingDock && !window.holdOpen) {
+      var holdForSwitch = !!window.dock && Date.now() < window.dock.keepRevealedUntil
+      if (!holdForSwitch && !bodyHover.hovered && !edgeHover.hovered && !window.menuOpen && !window.downloadsOpen && !window.hoverCardOpen && !window.dragging && !window.movingDock && !window.resizingDock && !window.holdOpen) {
         window.revealed = false
       }
     }

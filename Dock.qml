@@ -723,6 +723,7 @@ Item {
   function launch(item) {
     var entry = entryFor(item)
     if (!entry) return
+    root.keepRevealedUntil = Date.now() + 800
     var next = Object.assign({}, root.launches)
     next[item.key] = { at: Date.now(), windows: item.windows.length }
     root.launches = next
@@ -775,6 +776,10 @@ Item {
   // focuses windows, so clicking an icon in the dock leaves the mouse pointer
   // right where the user clicked instead of jumping into the window.
   property bool noWarpHeld: false
+  // Timestamp (ms) until which a dock-initiated window activation or launch
+  // keeps an auto-hiding dock revealed across a workspace switch so the dock
+  // stays right under the user's pointer on the clicked icon.
+  property double keepRevealedUntil: 0
 
   function holdNoWarp(durationMs) {
     if (!root.noWarpHeld) {
@@ -852,6 +857,7 @@ Item {
 
   function bringForward(window) {
     if (!window) return
+    root.keepRevealedUntil = Date.now() + 800
     if (window.key) root.markAppSeen(window.key)
     root.clearUrgentAddress(window.address)
     var address = normalizedAddress(window)
