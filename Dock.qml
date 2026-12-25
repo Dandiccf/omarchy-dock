@@ -671,7 +671,7 @@ Item {
     consider(root.downloadsIconSource)
     consider(root.trashIconSource)
     if (missing.length === 0) return
-    opticalScaleProc.command = ["python3", root.pluginDir + "/icons/optical-scales.py", root.opticalCachePath].concat(missing)
+    opticalScaleProc.command = ["python3", root.pluginDir + "/icons/optical-scales.py", root.opticalCachePath, root.vertical ? "v" : "h"].concat(missing)
     opticalScaleProc.running = true
   }
 
@@ -886,6 +886,10 @@ Item {
     queueOpticalScaleProbe()
   }
   onOpticalNormalizeChanged: if (opticalNormalize) queueOpticalScaleProbe()
+  onVerticalChanged: {
+    iconOpticalScales = ({})
+    queueOpticalScaleProbe()
+  }
   onTrashCountChanged: queueOpticalScaleProbe()
 
   function shownKeys() {

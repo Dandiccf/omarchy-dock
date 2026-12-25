@@ -13,7 +13,10 @@ import tempfile
 import zlib
 
 
-def png_bbox(raw):
+CACHE_VERSION = 2
+
+
+def png_bbox(raw, drop_omarchy_shadow=False):
     if len(raw) < 24 or raw[:8] != b"\x89PNG\r\n\x1a\n":
         return None
     pos = 8
@@ -75,28 +78,39 @@ def png_bbox(raw):
                 cur[i] = (cur[i] + pr) & 0xFF
         prev = cur
         for x in range(w):
-            if cur[x * bpp + alpha_off] > 16:
-                if x < minx:
-                    minx = x
-                if x > maxx:
-                    maxx = x
-                if y < miny:
-                    miny = y
-                if y > maxy:
-                    maxy = y
+            # Ignore faint anti-aliased fringes (<25% opacity)
+            if cur[x * bpp + alpha_off] <= 64:
+                continue
+            if drop_omarchy_shadow and channels == 4:
+                # Omarchy Papercraft SVGs add a near-black #0e0e14 drop shadow
+                # that disappears against dark dock shelves; exclude it so
+                # Terminal / Agent / Cliamp align cleanly to visible cap-height.
+                r = cur[x * bpp]
+                g = cur[x * bpp + sample_bytes]
+                b = cur[x * bpp + 2 * sample_bytes]
+                if r <= 20 and g <= 20 and b <= 24:
+                    continue
+            if x < minx:
+                minx = x
+            if x > maxx:
+                maxx = x
+            if y < miny:
+                miny = y
+            if y > maxy:
+                maxy = y
 
     if maxx < minx or maxy < miny:
         return None
     return ((maxx - minx + 1) / w, (maxy - miny + 1) / h)
 
 
-def compute_scale(path):
+def compute_scale(path, axis="h"):
     low = path.lower()
     raw = None
     if low.endswith(".svg"):
         try:
             raw = subprocess.check_output(
-                ["rsvg-convert", "-w", "64", "-h", "64", path],
+                ["rsvg-convert", "-w", "128", "-h", "128", path],
                 stderr=subprocess.DEVNULL,
                 timeout=2,
             )
@@ -108,7 +122,10 @@ def compute_scale(path):
     else:
         return 1.0
 
-    bb = png_bbox(raw)
+    is_omarchy = "/.local/state/omarchy/" in path
+    bb = png_bbox(raw, drop_omarchy_shadow=is_omarchy and low.endswith(".svg"))
+    if not bb:
+        bb = png_bbox(raw, drop_omarchy_shadow=False)
     if not bb:
         return 1.0
 
@@ -117,16 +134,16 @@ def compute_scale(path):
     if max_dim <= 0.05:
         return 1.0
 
-    # Target ~84% visual squircle grid (Apple macOS / Fedora GNOME standard):
-    # - Tames oversized 100% full-bleed third-party PNGs down to ~0.84x
-    # - Gently lifts compact Omarchy/document glyphs up to 1.08x without shrinking
-    #   dark-card Omarchy terminal/agent icons below 1.0x.
-    eq = 0.65 * max_dim + 0.35 * ((wf * hf) ** 0.5)
-    is_omarchy = "/.local/state/omarchy/" in path
-    min_sc = 1.0 if is_omarchy else 0.83
-    sc = max(min_sc, min(1.08, 0.84 / eq))
-    if max_dim * sc > 0.92:
-        sc = max(min_sc if max_dim <= 0.92 else 0.83, 0.92 / max_dim)
+    # Align icons along the dock's cross-axis (height on horizontal docks,
+    # width on vertical docks) to a uniform 84% cap-height so adjacent icons
+    # form a level visual baseline without rollercoaster jumps.
+    primary = wf if axis == "v" else hf
+    if primary <= 0.05:
+        return 1.0
+    sc = max(0.80, min(1.18, 0.84 / primary))
+    # Cap both axes at 94% of iconSize so wide/tall icons never crowd neighbors.
+    if max_dim * sc > 0.94:
+        sc = 0.94 / max_dim
     return round(sc, 3)
 
 
@@ -163,12 +180,13 @@ def resolve_icon_token(token):
 
 
 def main():
-    if len(sys.argv) < 2:
+    if len(sys.argv) < 3:
         print("{}")
         return
 
     cache_path = sys.argv[1]
-    targets = sys.argv[2:]
+    axis = "v" if sys.argv[2] == "v" else "h"
+    targets = sys.argv[3:]
     cache = {}
     try:
         if os.path.isfile(cache_path):
@@ -192,9 +210,11 @@ def main():
         except OSError:
             continue
 
-        entry = cache.get(token)
+        cache_key = axis + ":" + token
+        entry = cache.get(cache_key)
         if (
             isinstance(entry, dict)
+            and entry.get("v") == CACHE_VERSION
             and entry.get("path") == path
             and entry.get("mtime") == mtime
             and entry.get("size") == size
@@ -204,10 +224,16 @@ def main():
             continue
 
         try:
-            sc = compute_scale(path)
+            sc = compute_scale(path, axis=axis)
         except Exception:
             sc = 1.0
-        cache[token] = {"path": path, "mtime": mtime, "size": size, "scale": sc}
+        cache[cache_key] = {
+            "v": CACHE_VERSION,
+            "path": path,
+            "mtime": mtime,
+            "size": size,
+            "scale": sc,
+        }
         result[token] = sc
         dirty = True
 
