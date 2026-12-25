@@ -1565,8 +1565,26 @@ PanelWindow {
     }
     readonly property var desktopActions: item && window.dock ? window.dock.actionsFor(item).slice(0, 4) : []
 
+    // PopupMenuRow binds width to parent.width and reports its needed width via
+    // contentWidth (not implicitWidth), so measure visible rows just like submenu.
+    function widestRow() {
+      // Touch reactive inputs so width always re-evaluates when switching menus.
+      var _item = menu.item
+      var _settings = window.settingsMenu
+      var _wins = menu.winList.length
+      var _acts = menu.desktopActions.length
+      var w = 0
+      for (var i = 0; i < menuColumn.children.length; i++) {
+        var child = menuColumn.children[i]
+        if (!child || !child.visible) continue
+        var cw = child.contentWidth !== undefined ? child.contentWidth : child.implicitWidth
+        if (cw > w) w = cw
+      }
+      return w
+    }
+
     visible: window.contentShown && (!!item || window.settingsMenu)
-    width: Math.max(Style.space(170), Math.min(Style.space(280), menuColumn.implicitWidth)) + padding * 2
+    width: Math.max(Style.space(170), Math.min(Style.space(320), Math.ceil(widestRow()))) + padding * 2
     height: menuColumn.implicitHeight + padding * 2
     x: window.popupX(window.menuSlot, menu)
     y: window.popupY(window.menuSlot, menu)
@@ -1580,6 +1598,7 @@ PanelWindow {
       x: menu.contentLeftInset
       y: menu.contentTopInset
       width: menu.width - menu.contentLeftInset - menu.contentRightInset
+      clip: true
 
       // ---- Dock Settings Menu (right-click on Apps button) ----
       PopupMenuRow {
@@ -1703,16 +1722,57 @@ PanelWindow {
       Repeater {
         model: !window.settingsMenu && menu.running ? menu.winList.slice(0, 6) : []
 
-        delegate: PopupMenuRow {
+        delegate: Rectangle {
+          id: ctxWinRow
           required property var modelData
+          readonly property bool isActive: !!(modelData && modelData.toplevel && modelData.toplevel.activated)
           readonly property string winTitle: modelData && modelData.toplevel && modelData.toplevel.title
             ? String(modelData.toplevel.title) : "Window"
-          readonly property string shortTitle: winTitle.length > 28 ? winTitle.slice(0, 27) + "…" : winTitle
-          text: (modelData.minimized ? "[Min] " : "") + shortTitle
-          checked: !!(modelData && modelData.toplevel && modelData.toplevel.activated)
-          onTriggered: {
-            window.dock.bringForward(modelData)
-            window.closeMenu()
+          readonly property string displayText: (modelData.minimized ? "[Min] " : "") + winTitle
+          readonly property real contentWidth: ctxWinLabel.implicitWidth + Style.spacing.controlPaddingX * 3 + Style.font.body
+
+          width: menuColumn.width
+          height: Style.spacing.popupRowHeight
+          radius: Style.cornerRadius
+          color: ctxWinMouse.containsMouse ? Style.hoverFill : "transparent"
+
+          Text {
+            id: ctxWinLabel
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.left: parent.left
+            anchors.leftMargin: Style.spacing.controlPaddingX
+            anchors.right: ctxWinCheck.visible ? ctxWinCheck.left : parent.right
+            anchors.rightMargin: Style.spacing.controlPaddingX
+            textFormat: Text.PlainText
+            text: ctxWinRow.displayText
+            color: Commons.Color.popups.text
+            font.family: Style.font.family
+            font.pixelSize: Style.font.body
+            elide: Text.ElideRight
+          }
+
+          Text {
+            id: ctxWinCheck
+            visible: ctxWinRow.isActive
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.right: parent.right
+            anchors.rightMargin: Style.spacing.controlPaddingX
+            textFormat: Text.PlainText
+            text: "✓"
+            color: Commons.Color.accent
+            font.family: Style.font.family
+            font.pixelSize: Style.font.body
+          }
+
+          MouseArea {
+            id: ctxWinMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: {
+              window.dock.bringForward(ctxWinRow.modelData)
+              window.closeMenu()
+            }
           }
         }
       }
