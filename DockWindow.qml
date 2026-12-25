@@ -1082,14 +1082,14 @@ PanelWindow {
       Behavior on scale { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
 
       Grid {
-        readonly property real square: Math.round(window.iconSize * 0.215 * Screen.devicePixelRatio) / Screen.devicePixelRatio
+        readonly property real square: Math.round(window.iconSize * 0.20 * Screen.devicePixelRatio) / Screen.devicePixelRatio
         property color tint: Commons.Color.bar.text
 
         Behavior on tint { ColorAnimation { duration: Style.duration(250); easing.type: Easing.OutCubic } }
 
         anchors.centerIn: parent
         columns: 3
-        spacing: Math.round(window.iconSize * 0.092)
+        spacing: Math.round(window.iconSize * 0.088)
 
         Repeater {
           model: 9

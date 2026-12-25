@@ -2,3 +2,5 @@ settings.json
 settings.json.*
 .rendered-icons/
 .icons-tmp.*
+__pycache__/
+*.pyc
