@@ -157,7 +157,7 @@ PanelWindow {
 
   // Generous inward room for live preview cards, Downloads stack, and menus.
   // Unused transparent space passes clicks straight through via PanelWindow.mask.
-  readonly property int popupRoom: Math.max(Style.space(380), Style.spacing.popupRowHeight * 12 + Style.spacing.sm * 2 + Style.normalBorderWidth * 2 + gap * 2)
+  readonly property int popupRoom: Math.max(Style.space(420), Style.spacing.popupRowHeight * 12 + Style.spacing.sm * 2 + Style.normalBorderWidth * 2 + gap * 2)
   readonly property int submenuRoom: Math.max(Style.space(220), Math.ceil(submenu.widestOf(false))) + Style.spacing.sm * 2 + Style.normalBorderWidth * 2 + gap
 
   readonly property int popOrigin: position === "top" ? Item.Top
@@ -205,6 +205,7 @@ PanelWindow {
   property real dragOffset: 0
   property real dragCrossOffset: 0
   property bool draggedItemPinned: false
+  property Item draggedSlotItem: null
   readonly property bool dragging: dragIndex >= 0
   readonly property bool dragUnpinReady: dragging && draggedItemPinned && !!dock && dock.dragOffUnpin && dragCrossOffset > window.slotSize * 1.15
   property bool animateShifts: true
@@ -362,12 +363,8 @@ PanelWindow {
     var along = window.vertical ? point.y : point.x
     var first = window.slotSize
     var adjusted = along - first
-    if (window.separatorIndex > 0) {
-      var sepStart = window.separatorIndex * window.slotSize
-      if (adjusted > sepStart + window.separatorExtent / 2) adjusted -= window.separatorExtent
-    }
-    var count = window.dock ? window.dock.itemModel.count : 0
-    return Math.max(0, Math.min(count, Math.round(adjusted / window.slotSize)))
+    var pCount = window.dock ? window.dock.pinnedCount : 0
+    return Math.max(0, Math.min(pCount, Math.round(adjusted / window.slotSize)))
   }
 
   property var menuItem: null
@@ -465,6 +462,7 @@ PanelWindow {
     window.dragOffset = 0
     window.dragCrossOffset = 0
     window.draggedItemPinned = false
+    window.draggedSlotItem = null
   }
 
   function closeMenu() {
@@ -483,10 +481,11 @@ PanelWindow {
 
   function popupX(slot, popup) {
     if (!slot) return 0
+    var maxX = Math.max(window.gap, window.width - popup.width - window.gap)
+    if (window.position === "left") return Math.max(window.gap, Math.min(maxX, body.x + body.width + window.gap))
+    if (window.position === "right") return Math.max(window.gap, Math.min(maxX, body.x - window.gap - popup.width))
     var center = slot.mapToItem(window.contentItem, slot.width / 2, 0).x
-    if (window.position === "left") return body.x + body.width + window.gap
-    if (window.position === "right") return body.x - window.gap - popup.width
-    return Math.max(window.gap, Math.min(window.width - popup.width - window.gap, center - popup.width / 2))
+    return Math.max(window.gap, Math.min(maxX, center - popup.width / 2))
   }
 
   function submenuX(popup) {
@@ -508,10 +507,11 @@ PanelWindow {
 
   function popupY(slot, popup) {
     if (!slot) return 0
+    var maxY = Math.max(window.gap, window.height - popup.height - window.gap)
+    if (window.position === "top") return Math.max(window.gap, Math.min(maxY, body.y + body.height + window.gap))
+    if (window.position === "bottom") return Math.max(window.gap, Math.min(maxY, body.y - window.gap - popup.height))
     var center = slot.mapToItem(window.contentItem, 0, slot.height / 2).y
-    if (window.position === "top") return body.y + body.height + window.gap
-    if (window.position === "bottom") return body.y - window.gap - popup.height
-    return Math.max(window.gap, Math.min(window.height - popup.height - window.gap, center - popup.height / 2))
+    return Math.max(window.gap, Math.min(maxY, center - popup.height / 2))
   }
 
   color: "transparent"
@@ -727,11 +727,13 @@ PanelWindow {
         y: 0
       }
 
+      readonly property real trailingInsertShift: window.insertIndex >= 0 ? window.slotSize / 2 : 0
+
       // Divider 1: separates Pinned Hub from Unpinned Running apps (drag to resize)
       DockDivider {
         id: sectionDivider
         visible: window.separatorIndex > 0
-        axisPos: window.slotSize + window.separatorIndex * window.slotSize
+        axisPos: window.slotSize + window.separatorIndex * window.slotSize + slots.trailingInsertShift
         extent: window.separatorExtent
       }
 
@@ -746,7 +748,7 @@ PanelWindow {
       DockDivider {
         id: stackDivider
         visible: window.stacksShown
-        axisPos: window.stackDividerPos
+        axisPos: window.stackDividerPos + slots.trailingInsertShift
         extent: window.stackDividerExtent
       }
 
@@ -754,8 +756,13 @@ PanelWindow {
       Slot {
         id: downloadsSlot
         visible: window.stacksShown
-        x: window.vertical ? 0 : window.downloadsSlotPos
-        y: window.vertical ? window.downloadsSlotPos : 0
+        property real displayedShift: slots.trailingInsertShift
+        Behavior on displayedShift {
+          enabled: window.animateShifts
+          NumberAnimation { duration: Style.duration(150); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut }
+        }
+        x: window.vertical ? 0 : window.downloadsSlotPos + displayedShift
+        y: window.vertical ? window.downloadsSlotPos + displayedShift : 0
 
         onHoveredChanged: {
           if (hovered) {
@@ -796,8 +803,13 @@ PanelWindow {
       Slot {
         id: trashSlot
         visible: window.stacksShown
-        x: window.vertical ? 0 : window.trashSlotPos
-        y: window.vertical ? window.trashSlotPos : 0
+        property real displayedShift: slots.trailingInsertShift
+        Behavior on displayedShift {
+          enabled: window.animateShifts
+          NumberAnimation { duration: Style.duration(150); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut }
+        }
+        x: window.vertical ? 0 : window.trashSlotPos + displayedShift
+        y: window.vertical ? window.trashSlotPos + displayedShift : 0
 
         onHoveredChanged: {
           if (hovered) {
@@ -875,12 +887,18 @@ PanelWindow {
       id: divMouse
       anchors.fill: parent
       hoverEnabled: true
-      acceptedButtons: Qt.LeftButton
+      acceptedButtons: Qt.LeftButton | Qt.RightButton
       cursorShape: window.vertical ? Qt.SizeHorCursor : Qt.SizeVerCursor
 
       onEntered: {
         window.hoveredSlotIndex = -1
         if (!window.resizingDock) window.scheduleCloseHoverCard()
+      }
+
+      onClicked: function(event) {
+        if (event.button === Qt.RightButton) {
+          window.openSettingsMenu(divider)
+        }
       }
 
       onPressed: function(event) {
@@ -1182,6 +1200,7 @@ PanelWindow {
         window.closeAllPopups()
         window.clearHoverCard()
         window.draggedItemPinned = !!(appSlot.modelData && appSlot.modelData.pinned)
+        window.draggedSlotItem = iconContainer
         window.dropIndex = appSlot.index
         window.dragIndex = appSlot.index
       }
@@ -1189,7 +1208,12 @@ PanelWindow {
       window.dragOffset = delta
       window.dragCrossOffset = (window.draggedItemPinned && window.dock && window.dock.dragOffUnpin && crossDelta > Style.space(16))
         ? crossDelta : 0
-      window.dropIndex = DockModel.dropIndex(appSlot.index, delta, window.slotSize, appRepeater.count)
+      var rawDrop = DockModel.dropIndex(appSlot.index, delta, window.slotSize, appRepeater.count)
+      if (window.draggedItemPinned && window.dock) {
+        var maxPinIdx = Math.max(0, window.dock.pinnedCount - 1)
+        rawDrop = Math.max(0, Math.min(maxPinIdx, rawDrop))
+      }
+      window.dropIndex = rawDrop
     }
 
     mouse.onReleased: function(event) {
@@ -1301,31 +1325,6 @@ PanelWindow {
           font.family: Style.font.family
           font.pixelSize: Math.max(9, Math.round(10 * Style.fontScale))
           font.weight: Font.Bold
-        }
-      }
-
-      // Drag-off-dock "Release to unpin" floating pill
-      BorderSurface {
-        visible: appSlot.lifted && window.dragUnpinReady
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: parent.top
-        anchors.bottomMargin: Style.spacing.xs
-        width: unpinLabel.implicitWidth + Style.spacing.controlPaddingX * 2 + padding * 2
-        height: unpinLabel.implicitHeight + Style.spacing.xxs * 2 + padding * 2
-        radius: Style.cornerRadius
-        color: Commons.Color.popups.background
-        borderSpec: Border.surfaceSpec("popups", "border", Commons.Color.urgent, Style.normalBorderWidth)
-        padding: Style.spacing.xs
-
-        Text {
-          id: unpinLabel
-          anchors.centerIn: parent
-          textFormat: Text.PlainText
-          text: window.tr("releaseToUnpin")
-          color: Commons.Color.urgent
-          font.family: Style.font.family
-          font.pixelSize: Style.font.bodySmall
-          font.weight: Font.Medium
         }
       }
     }
@@ -1529,6 +1528,50 @@ PanelWindow {
     }
   }
 
+  // Top-level crisp "Release to unpin" floating badge (unscaled & full opacity,
+  // clamped cleanly inside PanelWindow on all 4 dock positions)
+  BorderSurface {
+    id: unpinBadge
+    visible: window.contentShown && window.dragUnpinReady && !!window.draggedSlotItem
+    width: unpinBadgeText.implicitWidth + Style.spacing.controlPaddingX * 2 + padding * 2
+    height: unpinBadgeText.implicitHeight + Style.spacing.xxs * 2 + padding * 2
+    readonly property point anchorPt: {
+      // Reference dragIndex/dragOffset/dragCrossOffset so position updates live during drag
+      var _dx = window.dragOffset
+      var _dy = window.dragCrossOffset
+      return window.draggedSlotItem
+        ? window.draggedSlotItem.mapToItem(window.contentItem, window.draggedSlotItem.width / 2, window.draggedSlotItem.height / 2)
+        : Qt.point(0, 0)
+    }
+    x: {
+      var raw = window.position === "left" ? (anchorPt.x + window.iconSize * 0.55 + Style.spacing.xs)
+        : window.position === "right" ? (anchorPt.x - window.iconSize * 0.55 - Style.spacing.xs - width)
+        : (anchorPt.x - width / 2)
+      return Math.max(window.gap, Math.min(window.width - width - window.gap, raw))
+    }
+    y: {
+      var raw = window.position === "top" ? (anchorPt.y + window.iconSize * 0.55 + Style.spacing.xs)
+        : window.position === "bottom" ? (anchorPt.y - window.iconSize * 0.55 - Style.spacing.xs - height)
+        : (anchorPt.y - height / 2)
+      return Math.max(window.gap, Math.min(window.height - height - window.gap, raw))
+    }
+    radius: Style.cornerRadius
+    color: Commons.Color.popups.background
+    borderSpec: Border.surfaceSpec("popups", "border", Commons.Color.urgent, Style.normalBorderWidth)
+    padding: Style.spacing.xs
+
+    Text {
+      id: unpinBadgeText
+      anchors.centerIn: parent
+      textFormat: Text.PlainText
+      text: window.tr("releaseToUnpin")
+      color: Commons.Color.urgent
+      font.family: Style.font.family
+      font.pixelSize: Style.font.bodySmall
+      font.weight: Font.Medium
+    }
+  }
+
   // Live size pill shown while drag-resizing either divider
   BorderSurface {
     id: resizeBadge
@@ -1589,10 +1632,17 @@ PanelWindow {
       return e && e.genericName && e.genericName !== appName ? String(e.genericName) : ""
     }
 
-    readonly property int thumbCols: Math.max(1, Math.min(winList.length, 4))
+    readonly property int maxThumbCols: window.vertical ? 2 : 4
+    readonly property int thumbCols: Math.max(1, Math.min(winList.length, maxThumbCols))
     readonly property int thumbCardW: Style.space(192)
     readonly property int thumbCardH: Style.space(140)
     readonly property int thumbGridW: thumbCols * thumbCardW + Math.max(0, thumbCols - 1) * Style.spacing.xs
+
+    onWinListChanged: {
+      if (window.hoverCardHovered && !isSpecial && winList.length === 0) {
+        window.clearHoverCard()
+      }
+    }
 
     visible: window.hoverCardOpen && appName !== ""
     width: showThumbs

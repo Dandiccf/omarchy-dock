@@ -175,6 +175,32 @@ Item {
   // Built-in AppLibrary fallback for cloned service plugins
   property var desktopHiddenIds: ({})
   property var desktopClickModes: ({})
+  property var localIconIndex: ({})
+  property bool iconIndexQueued: false
+
+  function refreshLocalIconIndex() {
+    if (localIconIndexProc.running) root.iconIndexQueued = true
+    else localIconIndexProc.running = true
+  }
+
+  Process {
+    id: localIconIndexProc
+    command: [
+      "python3", "-c",
+      "import os, json\nhome = os.path.expanduser('~')\nstate_icons = os.path.join(os.environ.get('XDG_STATE_HOME') or os.path.join(home, '.local/state'), 'omarchy/current/icons')\nuser_apps = os.path.join(os.environ.get('XDG_DATA_HOME') or os.path.join(home, '.local/share'), 'icons/hicolor/scalable/apps')\nidx = {}\nfor d in (user_apps, state_icons):\n  if not os.path.isdir(d): continue\n  try:\n    for f in os.listdir(d):\n      p = os.path.join(d, f)\n      if not os.path.isfile(p): continue\n      stem, ext = os.path.splitext(f)\n      if ext.lower() in ('.svg', '.png', '.xpm') and stem:\n        idx[stem] = p\n  except OSError: pass\nprint(json.dumps(idx))"
+    ]
+    stdout: StdioCollector {
+      onStreamFinished: {
+        root.localIconIndex = root.parseJsonObject(text)
+      }
+    }
+    onExited: {
+      if (root.iconIndexQueued) {
+        root.iconIndexQueued = false
+        localIconIndexProc.running = true
+      }
+    }
+  }
 
   readonly property var configuredHiddenIds: {
     var map = ({})
@@ -222,6 +248,7 @@ Item {
     target: DesktopEntries.applications
     function onValuesChanged() {
       if (!desktopEntryScanProc.running) desktopEntryScanProc.running = true
+      root.refreshLocalIconIndex()
       localAppLibrary.appsChanged()
     }
   }
@@ -250,24 +277,28 @@ Item {
 
     function iconSource(icon) {
       var rev = themeRev
+      var idx = root.localIconIndex
       function lookup(name) {
         var value = String(name || "").trim()
         if (value.length === 0) return ""
         if (value.indexOf("file://") === 0 || value.indexOf("image://") === 0) return value
         if (value.charAt(0) === "/") {
-          return Util.fileUrl(value) + (rev && value.indexOf(root.userIconsPath) === 0 ? "?theme=" + rev : "")
+          return Util.fileUrl(value) + (rev ? "?theme=" + encodeURIComponent(rev) : "")
+        }
+        if (idx && Object.prototype.hasOwnProperty.call(idx, value)) {
+          return Util.fileUrl(idx[value]) + (rev ? "?theme=" + encodeURIComponent(rev) : "")
         }
         var themed = Quickshell.iconPath(value, true)
-        if (themed && themed.length > 0) {
-          if (rev && themed.indexOf(root.userIconsPath) >= 0) return themed + "?theme=" + rev
-          return themed
-        }
+        if (themed && themed.length > 0) return themed
         return ""
       }
       var candidates = Array.isArray(icon) ? icon : [icon]
       for (var i = 0; i < candidates.length; i++) {
         var resolved = lookup(candidates[i])
         if (resolved.length > 0) return resolved
+      }
+      if (idx && Object.prototype.hasOwnProperty.call(idx, "application-x-executable")) {
+        return Util.fileUrl(idx["application-x-executable"]) + (rev ? "?theme=" + encodeURIComponent(rev) : "")
       }
       return Quickshell.iconPath("application-x-executable", true)
     }
@@ -327,7 +358,7 @@ Item {
       return ""
     }
 
-    function refreshIcons() {}
+    function refreshIcons() { root.refreshLocalIconIndex() }
     function refreshVersions() {}
     function version(entry) { return "" }
     function remove(desktopId, name) {
@@ -531,15 +562,22 @@ Item {
   // ---- Theme-adaptive custom SVG icons for Downloads & Trash ----
   property int dockIconsRev: 0
   property bool hasCustomRenderedIcons: false
+  property bool iconRenderQueued: false
 
   function renderDockIcons() {
-    if (!dockIconsRenderProc.running) dockIconsRenderProc.running = true
+    if (dockIconsRenderProc.running) root.iconRenderQueued = true
+    else dockIconsRenderProc.running = true
   }
 
   Process {
     id: dockIconsRenderProc
     command: [root.pluginDir + "/icons/render-icons.sh"]
     onExited: function(code) {
+      if (root.iconRenderQueued) {
+        root.iconRenderQueued = false
+        dockIconsRenderProc.running = true
+        return
+      }
       checkRenderedIconsProc.running = true
     }
   }
@@ -557,7 +595,10 @@ Item {
 
   Connections {
     target: iconRevisionFile
-    function onTextChanged() { root.renderDockIcons() }
+    function onTextChanged() {
+      root.refreshLocalIconIndex()
+      root.renderDockIcons()
+    }
   }
 
   readonly property string downloadsIconSource: {
@@ -580,6 +621,7 @@ Item {
 
   // ---- Downloads stack & Trash monitoring ----
   property var downloadEntries: []
+  property string downloadsDir: root.homeDir + "/Downloads"
   property int trashCount: 0
 
   function refreshStacks() {
@@ -596,7 +638,7 @@ Item {
 
   function openDownloadsFolder() {
     root.holdNoWarp(1800)
-    Util.execArgv(["xdg-open", root.homeDir + "/Downloads"])
+    Util.execArgv(["xdg-open", root.downloadsDir])
   }
 
   function openTrash() {
@@ -612,11 +654,13 @@ Item {
     id: downloadsProc
     command: [
       "python3", "-c",
-      "import os, json\nd = os.path.expanduser('~/Downloads')\nout = []\nif os.path.isdir(d):\n  entries = []\n  for name in os.listdir(d):\n    if name.startswith('.'): continue\n    p = os.path.join(d, name)\n    try:\n      st = os.lstat(p)\n      entries.append((st.st_mtime, name, p, os.path.isdir(p), st.st_size))\n    except OSError: pass\n  entries.sort(reverse=True)\n  for mtime, name, p, is_dir, sz in entries[:12]:\n    if is_dir: sz_s = ''\n    elif sz < 1024: sz_s = f'{sz} B'\n    elif sz < 1048576: sz_s = f'{sz/1024:.0f} KB'\n    elif sz < 1073741824: sz_s = f'{sz/1048576:.1f} MB'\n    else: sz_s = f'{sz/1073741824:.1f} GB'\n    out.append({'name': name, 'path': p, 'isDir': is_dir, 'size': sz_s})\nprint(json.dumps(out))"
+      "import os, json, subprocess\nd = os.path.expanduser('~/Downloads')\ntry:\n  r = subprocess.run(['xdg-user-dir', 'DOWNLOAD'], capture_output=True, text=True, timeout=1)\n  cand = r.stdout.strip()\n  if cand and os.path.isdir(cand): d = cand\nexcept Exception: pass\nout = []\nif os.path.isdir(d):\n  entries = []\n  for name in os.listdir(d):\n    if name.startswith('.'): continue\n    p = os.path.join(d, name)\n    try:\n      st = os.lstat(p)\n      entries.append((st.st_mtime, name, p, os.path.isdir(p), st.st_size))\n    except OSError: pass\n  entries.sort(reverse=True)\n  for mtime, name, p, is_dir, sz in entries[:12]:\n    if is_dir: sz_s = ''\n    elif sz < 1024: sz_s = f'{sz} B'\n    elif sz < 1048576: sz_s = f'{sz/1024:.0f} KB'\n    elif sz < 1073741824: sz_s = f'{sz/1048576:.1f} MB'\n    else: sz_s = f'{sz/1073741824:.1f} GB'\n    out.append({'name': name, 'path': p, 'isDir': is_dir, 'size': sz_s})\nprint(json.dumps({'dir': d, 'entries': out}))"
     ]
     stdout: StdioCollector {
       onStreamFinished: {
-        root.downloadEntries = root.parseJsonArray(text)
+        var res = root.parseJsonObject(text)
+        if (res.dir) root.downloadsDir = String(res.dir)
+        root.downloadEntries = Array.isArray(res.entries) ? res.entries : []
       }
     }
   }
@@ -1168,6 +1212,7 @@ Item {
   Component.onCompleted: {
     releaseNoWarp()
     desktopEntryScanProc.running = true
+    refreshLocalIconIndex()
     renderDockIcons()
     refresh()
     syncItemModel()

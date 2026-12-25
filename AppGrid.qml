@@ -494,8 +494,17 @@ Item {
       readonly property var entry: root.menuEntry
       readonly property bool pinned: !!entry && !!root.dock && root.dock.isPinned(String(entry.id || ""))
 
+      function widestRow() {
+        var w = 0
+        for (var i = 0; i < menuColumn.children.length; i++) {
+          var child = menuColumn.children[i]
+          if (child && child.visible && child.contentWidth > w) w = child.contentWidth
+        }
+        return w
+      }
+
       visible: !!entry && !root.dragging
-      width: Math.max(Style.space(160), menuColumn.implicitWidth) + padding * 2
+      width: Math.max(Style.space(160), Math.ceil(widestRow())) + padding * 2
       height: menuColumn.implicitHeight + padding * 2
       // Opens along the reading direction from the pointer.
       x: LayoutMirroring.enabled
@@ -550,6 +559,7 @@ Item {
     id: row
 
     property string text: ""
+    readonly property real contentWidth: rowLabel.implicitWidth + Style.spacing.controlPaddingX * 2
     signal triggered()
 
     width: parent ? parent.width : 0
@@ -558,6 +568,7 @@ Item {
     color: rowMouse.containsMouse ? Style.hoverFill : "transparent"
 
     Text {
+      id: rowLabel
       anchors.verticalCenter: parent.verticalCenter
       anchors.left: parent.left
       anchors.leftMargin: Style.spacing.controlPaddingX

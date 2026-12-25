@@ -30,7 +30,7 @@ omarchy restart shell
 
 ## Settings
 
-Right-click the **3×3 Apps Grid** button on the dock to configure **Position**, **Layout**, **Visibility**, **Background**, **Icon Size**, **Hover Zoom**, **Running Indicators**, and **Behavior** toggles. Machine-local preferences are saved to `settings.json` (git-ignored so `omarchy plugin update` always fast-forwards cleanly).
+Right-click the **3×3 Apps Grid** button **or either divider line** on the dock to configure **Position**, **Layout**, **Visibility**, **Background**, **Icon Size**, **Hover Zoom**, **Running Indicators**, and **Behavior** toggles. Machine-local preferences and rendered theme SVGs live under `~/.local/state/omarchy/dandiccf.dock/` so the plugin checkout stays permanently clean for `omarchy plugin update`.
 
 ## Revert to Stock Dock
 
