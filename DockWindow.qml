@@ -164,6 +164,7 @@ PanelWindow {
   property bool revealed: false
   property bool downloadsOpen: false
   property string specialMenuKind: "" // "" | "downloads" | "trash"
+  property bool confirmEmptyTrash: false
   readonly property bool menuOpen: menuItem !== null || settingsMenu || specialMenuKind !== ""
   readonly property bool hoverCardActive: !window.menuOpen && !window.downloadsOpen && !window.dragging && !window.movingDock && !window.resizingDock && hoveredSlot !== null && hoveredKey !== ""
   readonly property bool tucked: autohide && !(revealed || menuOpen || downloadsOpen || hoverCardActive || dragging || movingDock || resizingDock || holdOpen || insertIndex >= 0)
@@ -476,6 +477,8 @@ PanelWindow {
     window.menuItem = null
     window.settingsMenu = false
     window.openSubmenu = ""
+    window.confirmEmptyTrash = false
+    confirmEmptyTrashTimer.stop()
     window.specialMenuKind = kind
     window.menuSlot = slot
   }
@@ -518,8 +521,17 @@ PanelWindow {
     window.settingsMenu = false
     window.specialMenuKind = ""
     window.openSubmenu = ""
+    window.confirmEmptyTrash = false
+    confirmEmptyTrashTimer.stop()
     window.menuSlot = null
     if (window.autohide) hideTimer.restart()
+  }
+
+  Timer {
+    id: confirmEmptyTrashTimer
+    interval: 5000
+    repeat: false
+    onTriggered: window.confirmEmptyTrash = false
   }
 
   function closeAllPopups() {
@@ -1699,6 +1711,7 @@ PanelWindow {
         return dc === 0 ? window.tr("trashEmpty") : (dc === 1 ? window.tr("trashOne") : window.tr("trashMany", dc))
       }
       if (isTrash && window.dock) {
+        if (window.dock.trashError) return window.tr("emptyTrashFailed")
         var tc = window.dock.trashCount
         return tc === 0 ? window.tr("trashEmpty") : (tc === 1 ? window.tr("trashOne") : window.tr("trashMany", tc))
       }
@@ -2408,6 +2421,8 @@ PanelWindow {
       var _item = menu.item
       var _settings = window.settingsMenu
       var _special = window.specialMenuKind
+      var _confirm = window.confirmEmptyTrash
+      var _trashErr = window.dock ? window.dock.trashError : ""
       var _wins = menu.winList.length
       var _acts = menu.desktopActions.length
       var _lang = Commons.I18n.language
@@ -2468,10 +2483,42 @@ PanelWindow {
 
       PopupMenuRow {
         visible: window.specialMenuKind === "trash" && !!window.dock && window.dock.trashCount > 0
-        text: window.tr("emptyTrash") + " (" + (window.dock ? window.dock.trashCount : 0) + ")"
+        highlighted: window.confirmEmptyTrash
+        text: window.confirmEmptyTrash
+          ? window.tr("confirmEmptyTrash", window.dock ? window.dock.trashCount : 0)
+          : (window.tr("emptyTrash") + " (" + (window.dock ? window.dock.trashCount : 0) + ")")
         onTriggered: {
+          if (!window.confirmEmptyTrash) {
+            window.confirmEmptyTrash = true
+            confirmEmptyTrashTimer.restart()
+            return
+          }
+          window.confirmEmptyTrash = false
+          confirmEmptyTrashTimer.stop()
           if (window.dock) window.dock.emptyTrash()
           window.closeMenu()
+        }
+      }
+
+      Item {
+        visible: window.specialMenuKind === "trash" && !!window.dock && window.dock.trashError !== ""
+        readonly property real contentWidth: trashErrLabel.implicitWidth + Style.spacing.controlPaddingX * 2
+        width: parent.width
+        height: visible ? Style.space(24) : 0
+
+        Text {
+          id: trashErrLabel
+          anchors.left: parent.left
+          anchors.leftMargin: Style.spacing.controlPaddingX
+          anchors.right: parent.right
+          anchors.rightMargin: Style.spacing.controlPaddingX
+          anchors.verticalCenter: parent.verticalCenter
+          textFormat: Text.PlainText
+          text: window.tr("emptyTrashFailed")
+          color: Commons.Color.urgent
+          font.family: Style.font.family
+          font.pixelSize: Style.font.bodySmall
+          elide: Text.ElideRight
         }
       }
 

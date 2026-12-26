@@ -46,6 +46,8 @@ var STRINGS = {
     trash: "Trash",
     openTrash: "Open Trash",
     emptyTrash: "Empty Trash",
+    confirmEmptyTrash: "Confirm Empty Trash (%1)?",
+    emptyTrashFailed: "Failed to empty Trash",
     trashEmpty: "Empty",
     trashOne: "1 item",
     trashMany: "%1 items"
@@ -95,6 +97,8 @@ var STRINGS = {
     trash: "Papierkorb",
     openTrash: "Papierkorb öffnen",
     emptyTrash: "Papierkorb leeren",
+    confirmEmptyTrash: "Wirklich leeren (%1)?",
+    emptyTrashFailed: "Papierkorb konnte nicht geleert werden",
     trashEmpty: "Leer",
     trashOne: "1 Objekt",
     trashMany: "%1 Objekte"
@@ -144,6 +148,8 @@ var STRINGS = {
     trash: "Papelera",
     openTrash: "Abrir Papelera",
     emptyTrash: "Vaciar Papelera",
+    confirmEmptyTrash: "¿Confirmar vaciar (%1)?",
+    emptyTrashFailed: "Error al vaciar la Papelera",
     trashEmpty: "Vacía",
     trashOne: "1 elemento",
     trashMany: "%1 elementos"
@@ -193,6 +199,8 @@ var STRINGS = {
     trash: "Corbeille",
     openTrash: "Ouvrir la Corbeille",
     emptyTrash: "Vider la Corbeille",
+    confirmEmptyTrash: "Confirmer le vidage (%1) ?",
+    emptyTrashFailed: "Échec du vidage de la Corbeille",
     trashEmpty: "Vide",
     trashOne: "1 élément",
     trashMany: "%1 éléments"
@@ -242,6 +250,8 @@ var STRINGS = {
     trash: "Lixeira",
     openTrash: "Abrir Lixeira",
     emptyTrash: "Esvaziar Lixeira",
+    confirmEmptyTrash: "Confirmar esvaziar (%1)?",
+    emptyTrashFailed: "Falha ao esvaziar a Lixeira",
     trashEmpty: "Vazia",
     trashOne: "1 item",
     trashMany: "%1 itens"
@@ -291,6 +301,8 @@ var STRINGS = {
     trash: "Cestino",
     openTrash: "Apri Cestino",
     emptyTrash: "Svuota Cestino",
+    confirmEmptyTrash: "Conferma svuotamento (%1)?",
+    emptyTrashFailed: "Impossibile svuotare il Cestino",
     trashEmpty: "Vuoto",
     trashOne: "1 elemento",
     trashMany: "%1 elementi"
@@ -340,6 +352,8 @@ var STRINGS = {
     trash: "Prullenbak",
     openTrash: "Prullenbak openen",
     emptyTrash: "Prullenbak legen",
+    confirmEmptyTrash: "Leegmaken bevestigen (%1)?",
+    emptyTrashFailed: "Prullenbak legen mislukt",
     trashEmpty: "Leeg",
     trashOne: "1 item",
     trashMany: "%1 items"
@@ -389,6 +403,8 @@ var STRINGS = {
     trash: "Kosz",
     openTrash: "Otwórz Kosz",
     emptyTrash: "Opróżnij Kosz",
+    confirmEmptyTrash: "Potwierdzić opróżnienie (%1)?",
+    emptyTrashFailed: "Nie udało się opróżnić Kosza",
     trashEmpty: "Pusty",
     trashOne: "1 element",
     trashMany: "%1 elementów"
@@ -438,6 +454,8 @@ var STRINGS = {
     trash: "Papperskorg",
     openTrash: "Öppna Papperskorg",
     emptyTrash: "Töm Papperskorg",
+    confirmEmptyTrash: "Bekräfta tömning (%1)?",
+    emptyTrashFailed: "Kunde inte tömma Papperskorg",
     trashEmpty: "Tom",
     trashOne: "1 objekt",
     trashMany: "%1 objekt"
@@ -487,6 +505,8 @@ var STRINGS = {
     trash: "Papirkurv",
     openTrash: "Åbn Papirkurv",
     emptyTrash: "Tøm Papirkurv",
+    confirmEmptyTrash: "Bekræft tømning (%1)?",
+    emptyTrashFailed: "Kunne ikke tømme Papirkurv",
     trashEmpty: "Tom",
     trashOne: "1 element",
     trashMany: "%1 elementer"
@@ -536,6 +556,8 @@ var STRINGS = {
     trash: "Papirkurv",
     openTrash: "Åpne Papirkurv",
     emptyTrash: "Tøm Papirkurv",
+    confirmEmptyTrash: "Bekreft tømming (%1)?",
+    emptyTrashFailed: "Kunne ikke tømme Papirkurv",
     trashEmpty: "Tom",
     trashOne: "1 element",
     trashMany: "%1 elementer"
@@ -585,6 +607,8 @@ var STRINGS = {
     trash: "Корзина",
     openTrash: "Открыть Корзину",
     emptyTrash: "Очистить Корзину",
+    confirmEmptyTrash: "Подтвердить очистку (%1)?",
+    emptyTrashFailed: "Не удалось очистить Корзину",
     trashEmpty: "Пусто",
     trashOne: "1 объект",
     trashMany: "Объектов: %1"
@@ -634,6 +658,8 @@ var STRINGS = {
     trash: "Кошик",
     openTrash: "Відкрити Кошик",
     emptyTrash: "Очистити Кошик",
+    confirmEmptyTrash: "Підтвердити очищення (%1)?",
+    emptyTrashFailed: "Не вдалося очистити Кошик",
     trashEmpty: "Порожньо",
     trashOne: "1 об'єкт",
     trashMany: "Об'єктів: %1"
@@ -683,6 +709,8 @@ var STRINGS = {
     trash: "Çöp Kutusu",
     openTrash: "Çöp Kutusunu Aç",
     emptyTrash: "Çöp Kutusunu Boşalt",
+    confirmEmptyTrash: "Boşaltmayı onayla (%1)?",
+    emptyTrashFailed: "Çöp Kutusu boşaltılamadı",
     trashEmpty: "Boş",
     trashOne: "1 öğe",
     trashMany: "%1 öğe"
@@ -732,6 +760,8 @@ var STRINGS = {
     trash: "ゴミ箱",
     openTrash: "ゴミ箱を開く",
     emptyTrash: "ゴミ箱を空にする",
+    confirmEmptyTrash: "本当に空にしますか (%1)?",
+    emptyTrashFailed: "ゴミ箱を空にできませんでした",
     trashEmpty: "空",
     trashOne: "1項目",
     trashMany: "%1項目"
@@ -781,6 +811,8 @@ var STRINGS = {
     trash: "휴지통",
     openTrash: "휴지통 열기",
     emptyTrash: "휴지통 비우기",
+    confirmEmptyTrash: "정말 비우시겠습니까 (%1)?",
+    emptyTrashFailed: "휴지통을 비우지 못했습니다",
     trashEmpty: "비어 있음",
     trashOne: "1개 항목",
     trashMany: "%1개 항목"
@@ -830,6 +862,8 @@ var STRINGS = {
     trash: "回收站",
     openTrash: "打开回收站",
     emptyTrash: "清空回收站",
+    confirmEmptyTrash: "确认清空回收站 (%1)？",
+    emptyTrashFailed: "清空回收站失败",
     trashEmpty: "空",
     trashOne: "1 个项目",
     trashMany: "%1 个项目"
@@ -879,6 +913,8 @@ var STRINGS = {
     trash: "垃圾桶",
     openTrash: "開啟垃圾桶",
     emptyTrash: "清空垃圾桶",
+    confirmEmptyTrash: "確認清空垃圾桶 (%1)？",
+    emptyTrashFailed: "清空垃圾桶失敗",
     trashEmpty: "空",
     trashOne: "1 個項目",
     trashMany: "%1 個項目"

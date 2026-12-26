@@ -4,7 +4,9 @@ import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Services.SystemTray
 import qs.Commons
+import qs.Commons as Commons
 import "DockModel.js" as DockModel
+import "DockStrings.js" as Strings
 
 // Enhanced Omarchy app dock backend:
 // - Pinned Hub + separate unpinned running apps (with optional workspace isolation)
@@ -717,6 +719,8 @@ Item {
   property var downloadEntries: []
   property string downloadsDir: root.homeDir + "/Downloads"
   property int trashCount: 0
+  property string trashError: ""
+  property string emptyTrashStderr: ""
 
   function refreshStacks() {
     if (!root.showStacks) return
@@ -741,7 +745,11 @@ Item {
   }
 
   function emptyTrash() {
-    if (!emptyTrashProc.running) emptyTrashProc.running = true
+    if (emptyTrashProc.running) return
+    root.trashError = ""
+    root.emptyTrashStderr = ""
+    trashErrorClearTimer.stop()
+    emptyTrashProc.running = true
   }
 
   Process {
@@ -776,7 +784,32 @@ Item {
   Process {
     id: emptyTrashProc
     command: ["gio", "trash", "--empty"]
-    onExited: root.refreshStacks()
+    stderr: StdioCollector {
+      onStreamFinished: root.emptyTrashStderr = String(text || "").trim()
+    }
+    onExited: function(exitCode) {
+      root.refreshStacks()
+      if (exitCode !== 0) {
+        var detail = root.emptyTrashStderr || ("gio trash --empty failed (exit " + exitCode + ")")
+        root.trashError = detail
+        trashErrorClearTimer.restart()
+        console.warn("dock: emptyTrash failed:", detail)
+        Util.execArgv([
+          "notify-send", "-u", "normal", "-a", "Enhanced Dock",
+          Strings.tr(Commons.I18n.language, "emptyTrashFailed"),
+          detail
+        ])
+      } else {
+        root.trashError = ""
+      }
+    }
+  }
+
+  Timer {
+    id: trashErrorClearTimer
+    interval: 15000
+    repeat: false
+    onTriggered: root.trashError = ""
   }
 
   Timer {
