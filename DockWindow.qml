@@ -29,9 +29,40 @@ PanelWindow {
 
   readonly property string position: dock ? dock.position : "bottom"
   readonly property bool vertical: dock ? dock.vertical : false
-  readonly property var monitor: Hyprland.monitorFor(screen)
+  readonly property var monitor: {
+    var _tick = window.monitorResolveTick
+    var _rev = dock ? dock.monitorRevision : 0
+    var _mons = Hyprland.monitors.values
+    var _focused = Hyprland.focusedMonitor
+    var sName = screen ? String(screen.name || "") : ""
+    var direct = screen ? Hyprland.monitorFor(screen) : null
+    if (direct) return direct
+    if (sName) {
+      for (var i = 0; i < _mons.length; i++) {
+        if (_mons[i] && String(_mons[i].name || "") === sName) return _mons[i]
+      }
+    }
+    if (_mons.length === 1 && sName !== "" && sName !== "FALLBACK") return _mons[0]
+    return null
+  }
+  property int monitorResolveTick: 0
   readonly property var workspace: monitor ? monitor.activeWorkspace : null
   readonly property int workspaceId: workspace ? workspace.id : -1
+
+  // Self-healing monitor/workspace rebind after OLED/DPMS sleep or HDMI/DP hotplug.
+  // Automatically stops (0% CPU) as soon as monitor & active workspace resolve.
+  Timer {
+    id: monitorRecoverTimer
+    interval: 500
+    repeat: true
+    running: !!window.screen && String(window.screen.name || "") !== "" && (!window.monitor || window.workspaceId < 1)
+    onTriggered: {
+      Hyprland.refreshMonitors()
+      Hyprland.refreshWorkspaces()
+      window.monitorResolveTick++
+      if (window.dock) window.dock.refresh()
+    }
+  }
   readonly property int fullscreenMode: currentFullscreenMode()
 
   function currentFullscreenMode() {
@@ -634,6 +665,7 @@ PanelWindow {
     Connections {
       target: window
       function onGlassyChanged() { Qt.callLater(shelf.place) }
+      function onShownChanged() { Qt.callLater(shelf.place) }
     }
 
     visible: on && window.present && body.tuck < window.slotDepth + window.gap

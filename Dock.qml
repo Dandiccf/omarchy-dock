@@ -457,6 +457,7 @@ Item {
   property var appSeenAt: ({})
   property var urgentAddresses: ({})
   property int geometryRevision: 0
+  property int monitorRevision: 0
 
   readonly property var recentNotifications: {
     var live = parseJsonArray(liveNotifsFile.text)
@@ -1352,6 +1353,27 @@ Item {
     }
   }
 
+  Timer {
+    id: monitorResyncTimer
+    interval: 250
+    repeat: false
+    onTriggered: {
+      Hyprland.refreshMonitors()
+      Hyprland.refreshWorkspaces()
+      Hyprland.refreshToplevels()
+      root.monitorRevision++
+      root.refresh()
+    }
+  }
+
+  Connections {
+    target: Hyprland.monitors
+    function onValuesChanged() {
+      root.monitorRevision++
+      root.refresh()
+    }
+  }
+
   Connections {
     target: Hyprland.workspaces
     function onValuesChanged() {
@@ -1367,6 +1389,8 @@ Item {
       var data = event && event.data !== undefined ? String(event.data).trim() : ""
       if (name === "configreloaded") {
         root.refresh()
+      } else if (name === "monitoradded" || name === "monitoraddedv2" || name === "monitorremoved" || name === "monitorremovedv2" || name === "focusedmon" || name === "focusedmonv2") {
+        monitorResyncTimer.restart()
       } else if (name === "fullscreen") {
         Hyprland.refreshWorkspaces()
         Hyprland.refreshToplevels()
@@ -1413,12 +1437,15 @@ Item {
         var w = docks.instances[i]
         windows.push({
           screen: w.screen ? w.screen.name : "",
+          monitorName: w.monitor ? String(w.monitor.name || "") : "",
           workspaceId: w.workspaceId,
           mode: root.modes[w.workspaceId] || "",
           floating: w.floating,
           occupied: w.occupied,
           overlapped: w.windowOverlapsDock,
           fullscreenMode: w.fullscreenMode,
+          present: w.present,
+          visible: w.visible,
           autohide: w.autohide,
           revealed: w.revealed,
           tucked: w.tucked,
