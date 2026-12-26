@@ -873,6 +873,8 @@ Item {
       if (toplevel.parent && !minimized) continue
       var entry = root.entryForAppId(toplevel.appId)
       var ipc = hyprWin.lastIpcObject
+      var focusHistoryID = (ipc && typeof ipc.focusHistoryID === "number" && isFinite(ipc.focusHistoryID))
+        ? ipc.focusHistoryID : 999999
       windows.push({
         key: entry ? DockModel.standInKey(entry.id, entry.categories, pinned) : toplevel.appId,
         hasEntry: !!entry && !entry.noDisplay,
@@ -880,6 +882,7 @@ Item {
         workspaceName: workspace ? String(workspace.name || workspace.id) : "",
         minimized: minimized,
         urgent: !!(ipc && ipc.urgent),
+        focusHistoryID: focusHistoryID,
         address: hyprWin.address,
         toplevel: toplevel
       })
@@ -1063,11 +1066,12 @@ Item {
     root.markAppSeen(item.key)
     var monitor = Hyprland.focusedMonitor
     var workspaceId = monitor && monitor.activeWorkspace ? monitor.activeWorkspace.id : -1
-    var mode = root.appLibrary && typeof root.appLibrary.dockClickMode === "function"
-      ? root.appLibrary.dockClickMode(item.key) : ""
-    if (root.isolateWorkspace && mode === "") mode = "workspace"
+    // Always focus/cycle existing running windows on left-click (macOS / GNOME behavior)
+    // instead of spawning duplicate windows for Terminal / Agent apps. Middle-click,
+    // right-click "New Window", and the hover preview "+" button remain for fresh windows.
+    var mode = root.isolateWorkspace ? "workspace" : ""
 
-    if (root.clickActiveMinimizes && mode !== "new" && item.windows.length === 1) {
+    if (root.clickActiveMinimizes && item.windows.length === 1) {
       var only = item.windows[0]
       if (!only.minimized && only.toplevel && only.toplevel.activated) {
         root.minimizeWindow(only)
@@ -1075,7 +1079,12 @@ Item {
       }
     }
     var index = DockModel.pickClickWindow(mode, item.windows.map(function(window) {
-      return { workspaceId: window.workspaceId, minimized: window.minimized, activated: window.toplevel.activated }
+      return {
+        workspaceId: window.workspaceId,
+        minimized: window.minimized,
+        activated: window.toplevel.activated,
+        focusHistoryID: window.focusHistoryID
+      }
     }), workspaceId)
     if (index < 0) {
       root.launch(item)
@@ -1089,7 +1098,12 @@ Item {
     var monitor = Hyprland.focusedMonitor
     var workspaceId = monitor && monitor.activeWorkspace ? monitor.activeWorkspace.id : -1
     var index = DockModel.pickWindow(item.windows.map(function(window) {
-      return { workspaceId: window.workspaceId, minimized: window.minimized, activated: window.toplevel.activated }
+      return {
+        workspaceId: window.workspaceId,
+        minimized: window.minimized,
+        activated: window.toplevel.activated,
+        focusHistoryID: window.focusHistoryID
+      }
     }), workspaceId, delta < 0 ? -1 : 1)
     if (index >= 0) root.bringForward(item.windows[index])
   }

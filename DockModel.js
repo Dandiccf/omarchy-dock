@@ -270,22 +270,30 @@ function pinsInOrder(order, pinned, allPinned) {
 }
 
 // The window a click on an app brings forward. Windows on the workspace in
-// front of the user come first, then minimized ones, which come back to it,
-// and only then those on other workspaces. Clicking again while one of them
-// is focused moves on to the next in that order. Windows are
-// { workspaceId, minimized, activated }.
+// front of the user come first, then non-minimized windows on other workspaces,
+// and finally minimized ones — ordered within each group by most recently used
+// (Hyprland focusHistoryID ascending). Clicking again while one of them is
+// focused cycles to the next window in that order. Windows are
+// { workspaceId, minimized, activated, focusHistoryID }.
 function pickWindow(windows, workspaceId, step) {
   var list = windows || []
   if (list.length === 0) return -1
   var delta = step === -1 ? -1 : 1
 
   function rank(window) {
-    if (window.minimized) return 1
-    return window.workspaceId === workspaceId ? 0 : 2
+    if (window.minimized) return 2
+    return window.workspaceId === workspaceId ? 0 : 1
+  }
+
+  function recency(window) {
+    return (typeof window.focusHistoryID === "number" && isFinite(window.focusHistoryID))
+      ? window.focusHistoryID : 999999
   }
 
   var order = list.map(function(window, index) { return index })
-  order.sort(function(a, b) { return rank(list[a]) - rank(list[b]) || a - b })
+  order.sort(function(a, b) {
+    return rank(list[a]) - rank(list[b]) || recency(list[a]) - recency(list[b]) || a - b
+  })
 
   for (var i = 0; i < order.length; i++) {
     if (list[order[i]].activated) return order[(i + delta + order.length) % order.length]
