@@ -623,11 +623,23 @@ PanelWindow {
     id: hideTimer
     interval: 180
     onTriggered: {
-      var holdForSwitch = !!window.dock && Date.now() < window.dock.keepRevealedUntil
-      if (!holdForSwitch && !bodyHover.hovered && !edgeHover.hovered && !window.menuOpen && !window.downloadsOpen && !window.hoverCardOpen && !window.dragging && !window.movingDock && !window.resizingDock && !window.holdOpen) {
+      // A click holds the dock out briefly. If the pointer already left, no other
+      // event will come to hide it, so check again once the hold has run out.
+      var holdLeft = window.dock ? window.dock.keepRevealedUntil - Date.now() : 0
+      if (holdLeft > 0) {
+        holdExpiryTimer.interval = Math.ceil(holdLeft) + 20
+        holdExpiryTimer.restart()
+        return
+      }
+      if (!bodyHover.hovered && !edgeHover.hovered && !window.menuOpen && !window.downloadsOpen && !window.hoverCardOpen && !window.dragging && !window.movingDock && !window.resizingDock && !window.holdOpen) {
         window.revealed = false
       }
     }
+  }
+
+  Timer {
+    id: holdExpiryTimer
+    onTriggered: if (window.autohide) hideTimer.restart()
   }
 
   Item {
